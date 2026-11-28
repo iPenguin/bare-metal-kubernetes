@@ -81,6 +81,17 @@ LOW_PINS: set[str] = set()
 NFD_PINS = {"nvidia-device-plugin"}
 # Gitea Actions runner chart: CI infrastructure.
 RUNNER_DEPS = {"actions"}
+# Pins that must appear in the loaded versions.yaml so a truncated /raw
+# body cannot pass. These names are long-lived and sit at different
+# offsets in the current file (early, mid, late).
+REQUIRED_PINS = frozenset({
+    "cilium",
+    "helm/helm",
+    "kubernetes/kubernetes",
+    "rook-ceph",
+    "bitnami-labs/sealed-secrets",
+    "external-secrets",
+})
 
 # Paths not listed here (run.yaml, upgrade.yaml, setup.sh, ansible.cfg,
 # templates/, hosts/, other roles/) rate medium; move them here if medium
@@ -778,6 +789,11 @@ def pins_at_base(api: Gitea, base_sha: str, number: int) -> set[str]:
     pins = pin_names(text or "")
     if not pins:
         raise ApproveError(f"#{number} pin list at merge base {base_sha[:8]} is empty")
+    missing = sorted(REQUIRED_PINS - pins)
+    if missing:
+        raise ApproveError(
+            f"#{number} pin list at merge base {base_sha[:8]} is missing {', '.join(missing)}"
+        )
     return pins
 
 
