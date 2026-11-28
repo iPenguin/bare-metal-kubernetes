@@ -11,3 +11,18 @@ spec:
       server: '*'
   sourceRepos:
     - https://github.com/ipenguin/bare-metal-kubernetes.git
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+      name: renovate-approver
+  namespaceResourceWhitelist:
+    - group: ''
+      kind: ConfigMap
+    - group: ''
+      kind: ServiceAccount
+    - group: batch
+      kind: CronJob
+    - group: cilium.io
+      kind: CiliumNetworkPolicy
+    - group: external-secrets.io
+      kind: ExternalSecret

@@ -17,6 +17,9 @@ spec:
     spec:
       syncPolicy:
         automated: {}
+        managedNamespaceMetadata:
+          labels:
+            pod-security.kubernetes.io/enforce: restricted
         syncOptions:
           - CreateNamespace=true
           - Confirm=true

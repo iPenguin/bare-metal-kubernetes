@@ -102,6 +102,7 @@ HIGH_PATHS = (
     ("roles/rook/", "Rook/Ceph role"),
     ("roles/kube-vip/", "kube-vip role"),
     ("argo-apps/bootstrap/", "Argo CD bootstrap"),
+    ("argo-apps/apps/renovate-approver/", "Renovate approver"),
 )
 # Any change here other than a version is high (chart bumps in appsets stay
 # rated per dependency).
@@ -766,13 +767,28 @@ def changed_files(commits: list[dict]) -> list[str]:
     })
 
 
-def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run: bool, pins: set[str], run_id: str) -> None:
+def pins_at_base(api: Gitea, base_sha: str, number: int) -> set[str]:
+    """Pin names from versions.yaml at the PR merge base. Fail closed if empty."""
+    try:
+        text = api.text(f"/raw/{VERSIONS_FILE}?ref={base_sha}")
+    except urllib.error.HTTPError as e:
+        raise ApproveError(
+            f"#{number} could not load {VERSIONS_FILE} at {base_sha[:8]}: {e.code} {clean(e.reason, 40)}"
+        ) from e
+    pins = pin_names(text or "")
+    if not pins:
+        raise ApproveError(f"#{number} pin list at merge base {base_sha[:8]} is empty")
+    return pins
+
+
+def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run: bool, run_id: str) -> None:
     n = int(pr["number"])
     head_sha = str(pr["head"]["sha"])
     base_sha = str(pr.get("merge_base") or "")
     if not SHA_RE.fullmatch(head_sha) or not SHA_RE.fullmatch(base_sha):
         print(f"#{n} blocked: head or merge base is not a commit hash")
         return
+    pins = pins_at_base(api, base_sha, n)
     statuses = (api.call("GET", f"/commits/{head_sha}/status") or {}).get("statuses") or []
     # Pinned to the SHAs read above, so a later push can't change what is rated.
     compare = api.call("GET", f"/compare/{base_sha}...{head_sha}?verification=true&files=true") or {}
@@ -965,8 +981,6 @@ def main(argv: list[str] | None = None) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY") or "homelab/bare-metal-kubernetes"
     event_path = Path(os.environ.get("GITHUB_EVENT_PATH") or "/nonexistent")
     event = json.loads(event_path.read_text()) if event_path.is_file() else {}
-    versions = Path(VERSIONS_FILE)
-    pins = pin_names(versions.read_text()) if versions.is_file() else set()
     run_id = os.environ.get("GITHUB_RUN_ID") or "local"
 
     api = Gitea(url, repo, token)
@@ -977,7 +991,7 @@ def main(argv: list[str] | None = None) -> int:
     rc = 0
     for pr in prs:
         try:
-            review(api, pr, repo, sha, mode, args.dry_run, pins, run_id)
+            review(api, pr, repo, sha, mode, args.dry_run, run_id)
         except urllib.error.HTTPError as e:
             print(f"#{pr.get('number')} API error {e.code} {clean(e.reason, 40)}", file=sys.stderr)
             rc = 1
