@@ -220,16 +220,14 @@ API.
   still stops it. Pins are read from `versions.yaml` at the PR merge
   base; an empty or failed fetch fails closed in comment and approve
   mode.
-- Approver CronJob: `argo-apps/apps/renovate-approver`, shipped with
-  `suspend: true`. Every 15 minutes it runs
-  `scripts/renovate_review.py --mode approve` from a ConfigMap in a
-  digest-pinned `python` image, with the `svc_approver` token from
+- Approver CronJob: `argo-apps/apps/renovate-approver`. Every 15 minutes
+  it runs `scripts/renovate_review.py --mode approve` from a ConfigMap
+  in a digest-pinned `python` image, with the `svc_approver` token from
   OpenBao `kv/apps/renovate-approver/gitea-token`, key `token`, as
-  `GITEA_TOKEN_BOT`. BrianM enablement: create `svc_approver`; create
-  team ApprovalBots with read access on this repo and add it to master's
-  approvals whitelist; write the token into that OpenBao path; then set
-  `suspend: false` in git (not with kubectl). Leave it suspended until
-  those are done. To stop it, set `suspend: true` in git the same way.
+  `GITEA_TOKEN_BOT`. The Gitea team is Approvers, with access only on
+  `bare-metal-kubernetes`; `svc_approver` is its only member and it is
+  on master's approvals whitelist with Owners. To stop the job, set
+  `suspend: true` in git (not with kubectl).
 - Local dry run (prints the comments or would-be approvals, posts nothing):
   `python3 scripts/renovate_review.py --dry-run --token-file <read-only token file>`.
   Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
