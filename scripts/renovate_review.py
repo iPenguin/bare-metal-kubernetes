@@ -89,6 +89,8 @@ REQUIRED_PINS = frozenset({
     "helm/helm",
     "kubernetes/kubernetes",
     "rook-ceph",
+    "bitnami-labs/sealed-secrets",
+    "external-secrets",
 })
 
 # Paths not listed here (run.yaml, upgrade.yaml, setup.sh, ansible.cfg,

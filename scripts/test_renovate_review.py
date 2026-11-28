@@ -39,6 +39,10 @@ kubernetes_version: 1.36.6
 nvidia_k8s_plugin_version: 0.20.2
 # renovate: datasource=helm depName=rook-ceph
 rook_version: 1.20.10
+# renovate: datasource=github-releases depName=bitnami-labs/sealed-secrets
+sealed_secrets_version: 2.22.0
+# renovate: datasource=helm depName=external-secrets
+external_secrets_version: 0.20.4
 # renovate: datasource=github-releases depName=cilium/cilium-cli
 cilium_cli_version: 0.20.3
 # renovate: datasource=github-releases depName=containerd/containerd
@@ -1068,12 +1072,17 @@ class Approve(unittest.TestCase):
                 self.assertFalse(self.comments(api))
 
     def test_truncated_pins_missing_required_fail_closed(self):
-        # Prefix of versions.yaml: has cilium and helm/helm, not kubernetes or rook-ceph.
+        # Cut after the old last required pin (rook-ceph). That prefix used
+        # to pass; it must now fail because later required pins are missing.
         truncated = """
 # renovate: datasource=helm depName=cilium
 cilium_version: 1.20.5
 # renovate: datasource=github-releases depName=helm/helm
 helm_version: 3.22.1
+# renovate: datasource=github-releases depName=kubernetes/kubernetes
+kubernetes_version: 1.36.6
+# renovate: datasource=helm depName=rook-ceph
+rook_version: 1.20.10
 """
         for mode in ("approve", "comment"):
             with self.subTest(mode):
@@ -1082,8 +1091,8 @@ helm_version: 3.22.1
                     self.run_review(api, mode=mode)
                 msg = str(caught.exception)
                 self.assertIn("missing", msg)
-                self.assertIn("kubernetes/kubernetes", msg)
-                self.assertIn("rook-ceph", msg)
+                self.assertIn("bitnami-labs/sealed-secrets", msg)
+                self.assertIn("external-secrets", msg)
                 self.assertFalse(self.posted(api))
                 self.assertFalse(self.comments(api))
 

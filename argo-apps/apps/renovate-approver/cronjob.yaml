@@ -1,5 +1,5 @@
 ---
-# Shipped suspended. Unsuspend only after svc_approver, ApprovalBots, the
+# Shipped suspended. Unsuspend only after svc_approver, Approvers, the
 # OpenBao token, and the approvals whitelist are in place.
 apiVersion: batch/v1
 kind: CronJob
