@@ -25,7 +25,7 @@ spec:
     spec:
       containers:
         - name: dig
-          image: python:3.11-slim
+          image: python:3.15-slim
           command: ["python"]
           args: ["/app/dns_lookup.py"]
           ports:
