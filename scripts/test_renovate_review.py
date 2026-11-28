@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import unittest
 import urllib.error
+from pathlib import Path
 from unittest import mock
 
 import renovate_review as rr
@@ -27,6 +28,25 @@ JOBS = [
     {"id": 71, "run_id": 7, "name": "renovate-config", "status": "completed", "conclusion": "success"},
 ]
 BASE = "b" * 40
+PINS_TEXT = """
+# renovate: datasource=helm depName=nvidia-device-plugin
+nvidia_k8s_plugin_version: 0.20.2
+# renovate: datasource=github-releases depName=helm/helm
+helm_version: 3.22.1
+# renovate: datasource=github-releases depName=cilium/cilium-cli
+cilium_cli_version: 0.20.3
+# renovate: datasource=github-releases depName=containerd/containerd
+containerd_version: 2.4.2
+"""
+RAW_PINS = f"/raw/{rr.VERSIONS_FILE}?ref={BASE}"
+
+
+def pins_or(path, otherwise):
+    if str(path).startswith("/raw/"):
+        return PINS_TEXT
+    return otherwise
+
+
 SIGNED = [{
     "sha": SHA,
     "parents": [{"sha": BASE}],
@@ -264,6 +284,7 @@ class Rubric(unittest.TestCase):
             ("requirements-ci.lock", "high"),
             ("roles/cilium/defaults/main.yaml", "high"),
             ("roles/openbao/tasks/main.yaml", "high"),
+            ("argo-apps/apps/renovate-approver/cronjob.yaml", "high"),
             ("requirements.txt", "medium"),
             ("argo-apps/apps/gitea/actions-values.yaml", "medium"),
             ("argo-apps/apps/x/secrets.yaml", "medium"),
@@ -271,6 +292,16 @@ class Rubric(unittest.TestCase):
         ]:
             with self.subTest(path):
                 self.assertEqual(level(body, ["argo-apps/apps/a/values.yaml", path]), want)
+
+    def test_approver_cronjob_digest_is_high(self):
+        path = "argo-apps/apps/renovate-approver/cronjob.yaml"
+        old = "    image: docker.io/library/python:3.12.16-trixie@sha256:" + "9" * 64
+        new = "    image: docker.io/library/python:3.12.16-trixie@sha256:" + "a" * 64
+        body = table(
+            "| docker.io/library/python | digest | "
+            f"`3.12.16-trixie@sha256:{'9'*64}` → `3.12.16-trixie@sha256:{'a'*64}` |"
+        )
+        self.assertEqual(level(body, [path], diff=diff_of(path, (old, new))), "high")
 
     def test_unreadable_body_is_medium(self):
         self.assertEqual(level("no table here", ["argo-apps/apps/a/values.yaml"]), "medium")
@@ -649,7 +680,7 @@ class Review(unittest.TestCase):
 
             def text(self, path):
                 self.calls.append(f"TEXT {path}")
-                return diff_of("argo-apps/apps/a/values.yaml", ("  version: 1.0.0", "  version: 1.0.1"))
+                return pins_or(path, diff_of("argo-apps/apps/a/values.yaml", ("  version: 1.0.0", "  version: 1.0.1")))
 
             def pages(self, path):
                 self.calls.append(f"PAGES {path}")
@@ -658,8 +689,9 @@ class Review(unittest.TestCase):
         api = Api()
         body = table("| a | patch | `1.0.0` → `1.0.1` |")
         with mock.patch("builtins.print"):
-            rr.review(api, pr(body=body), REPO, SHA, "comment", True, set(), "1")
+            rr.review(api, pr(body=body), REPO, SHA, "comment", True, "1")
         self.assertEqual(api.calls, [
+            f"TEXT {RAW_PINS}",
             f"GET /commits/{SHA}/status",
             f"GET /compare/{BASE}...{SHA}?verification=true&files=true",
             f"GET /actions/runs?head_sha={SHA}&event=pull_request&limit=50",
@@ -740,7 +772,8 @@ class Approve(unittest.TestCase):
 
     def api(self, head=SHA, reviews=(), post_error=None, after_head=None,
              after_review=None, login="svc_approver", dismiss_error=None,
-             comments=()):
+             comments=(), posted_id=9, confirm_error=None, confirm_error_on="review",
+             pins_text=None, pins_error=None):
         class Api:
             def __init__(self):
                 self.calls = []
@@ -753,18 +786,25 @@ class Approve(unittest.TestCase):
                 self.dismiss_error = dismiss_error
                 self.login = login
                 self.pulls_gets = 0
+                self.posted_id = posted_id
+                self.confirm_error = confirm_error
+                self.confirm_error_on = confirm_error_on
+                self.pins_text = pins_text
+                self.pins_error = pins_error
 
             def call(self, method, path, data=None):
                 self.calls.append((method, path, data))
                 if method == "POST" and path == "/pulls/1/reviews":
                     if self.post_error:
                         raise self.post_error
-                    return {"id": 9, "state": "APPROVED", "commit_id": SHA, "stale": False}
+                    return {"id": self.posted_id, "state": "APPROVED", "commit_id": SHA, "stale": False}
                 if method == "POST" and path == "/pulls/1/reviews/9/dismissals":
                     if self.dismiss_error:
                         raise self.dismiss_error
                     return {"ok": True}
                 if method == "GET" and path == "/pulls/1/reviews/9":
+                    if self.confirm_error and self.confirm_error_on == "review":
+                        raise self.confirm_error
                     return self.after_review or {
                         "id": 9, "state": "APPROVED", "commit_id": SHA, "stale": False,
                     }
@@ -778,6 +818,8 @@ class Approve(unittest.TestCase):
                     return {"jobs": JOBS}
                 if path == "/pulls/1" and method == "GET":
                     self.pulls_gets += 1
+                    if self.confirm_error and self.confirm_error_on == "pr" and self.pulls_gets >= 2:
+                        raise self.confirm_error
                     sha = self.head if self.pulls_gets == 1 else (self.after_head or self.head)
                     return pr(head={"ref": "renovate/foo", "sha": sha, "repo": {"full_name": REPO}})
                 if method == "POST" and path == "/issues/1/comments":
@@ -788,7 +830,11 @@ class Approve(unittest.TestCase):
 
             def text(self, path):
                 self.calls.append(("TEXT", path, None))
-                return Approve.DIFF
+                if self.pins_error and str(path).startswith("/raw/"):
+                    raise self.pins_error
+                return pins_or(path, Approve.DIFF) if self.pins_text is None else (
+                    self.pins_text if str(path).startswith("/raw/") else Approve.DIFF
+                )
 
             def pages(self, path):
                 self.calls.append(("PAGES", path, None))
@@ -813,7 +859,7 @@ class Approve(unittest.TestCase):
                 return orig(method, path, data)
             api.call = call
         with mock.patch("builtins.print") as printed:
-            rr.review(api, p, REPO, SHA, mode, dry_run, set(), "1")
+            rr.review(api, p, REPO, SHA, mode, dry_run, "1")
         return printed
 
     def posted(self, api):
@@ -848,8 +894,8 @@ class Approve(unittest.TestCase):
                 api = self.api()
                 def text(path, old=old, new=new):
                     api.calls.append(("TEXT", path, None))
-                    return diff_of("argo-apps/apps/a/values.yaml",
-                                   (f"    image: velero/velero:{old}", f"    image: velero/velero:{new}"))
+                    return pins_or(path, diff_of("argo-apps/apps/a/values.yaml",
+                                   (f"    image: velero/velero:{old}", f"    image: velero/velero:{new}")))
                 api.text = text
                 self.run_review(api, body=body)
                 self.assertFalse(self.posted(api))
@@ -956,6 +1002,72 @@ class Approve(unittest.TestCase):
         comment_at = kinds.index(("POST", "/issues/1/comments"))
         review_at = kinds.index(("POST", "/pulls/1/reviews"))
         self.assertLess(comment_at, review_at)
+
+    def test_confirm_get_failure_dismisses_and_fails(self):
+        err = urllib.error.HTTPError("https://git.example/api", 500, "boom", {}, None)
+        for which in ("pr", "review"):
+            with self.subTest(which):
+                api = self.api(confirm_error=err, confirm_error_on=which)
+                with self.assertRaises(urllib.error.HTTPError):
+                    self.run_review(api)
+                self.assertEqual(len(self.posted(api)), 1)
+                self.assertTrue(any(
+                    c[0] == "POST" and c[1] == "/pulls/1/reviews/9/dismissals"
+                    for c in api.calls))
+
+    def test_approve_post_without_int_id_fails(self):
+        api = self.api(posted_id="9")
+        with self.assertRaises(rr.ApproveError) as caught:
+            self.run_review(api)
+        self.assertIn("review id", str(caught.exception))
+        self.assertEqual(len(self.posted(api)), 1)
+        self.assertFalse(any(
+            c[0] == "POST" and "dismissals" in str(c[1]) for c in api.calls))
+
+
+    def test_argo_only_pin_is_medium_from_merge_base(self):
+        # Without pins, an argo-apps-only nvidia-device-plugin patch would be low.
+        api = self.api()
+        body = table("| nvidia-device-plugin | patch | `0.20.2` → `0.20.3` |")
+        path = "argo-apps/apps/ai/values.yaml"
+        diff = diff_of(path, (
+            "    image: nvidia-device-plugin:0.20.2",
+            "    image: nvidia-device-plugin:0.20.3",
+        ))
+
+        def text(path, diff=diff):
+            api.calls.append(("TEXT", path, None))
+            return pins_or(path, diff)
+
+        api.text = text
+        printed = self.run_review(api, body=body)
+        self.assertTrue(any(c[0] == "TEXT" and c[1] == RAW_PINS for c in api.calls))
+        self.assertFalse(self.posted(api))
+        self.assertTrue(any("MEDIUM" in str(c) for c in printed.call_args_list))
+
+    def test_empty_or_unreadable_pins_fail_closed(self):
+        err = urllib.error.HTTPError("https://git.example/raw", 404, "not found", {}, None)
+        for mode, kwargs, needle in (
+            ("approve", {"pins_text": ""}, "pin list"),
+            ("approve", {"pins_error": err}, "could not load"),
+            ("comment", {"pins_text": ""}, "pin list"),
+            ("comment", {"pins_error": err}, "could not load"),
+        ):
+            with self.subTest((mode, needle)):
+                api = self.api(**kwargs)
+                with self.assertRaises(rr.ApproveError) as caught:
+                    self.run_review(api, mode=mode)
+                self.assertIn(needle, str(caught.exception))
+                self.assertFalse(self.posted(api))
+                self.assertFalse(self.comments(api))
+
+
+class ApproverManifests(unittest.TestCase):
+    def test_cronjob_script_copy_matches(self):
+        root = Path(__file__).resolve().parents[1]
+        src = root / "scripts" / "renovate_review.py"
+        copy = root / "argo-apps" / "apps" / "renovate-approver" / "renovate_review.py"
+        self.assertEqual(src.read_bytes(), copy.read_bytes())
 
 
 if __name__ == "__main__":

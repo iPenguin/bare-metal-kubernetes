@@ -1,0 +1,33 @@
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: renovate-approver
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - list:
+        elements:
+          - host: renovate-approver
+  template:
+    metadata:
+      name: renovate-approver
+    spec:
+      syncPolicy:
+        automated: {}
+        managedNamespaceMetadata:
+          labels:
+            pod-security.kubernetes.io/enforce: restricted
+        syncOptions:
+          - CreateNamespace=true
+          - Confirm=true
+      project: renovate-approver
+      destination:
+        namespace: renovate-approver
+        server: https://kubernetes.default.svc
+      sources:
+        - repoURL: https://github.com/ipenguin/bare-metal-kubernetes.git
+          path: argo-apps/apps/renovate-approver
+          targetRevision: master

@@ -213,9 +213,23 @@ API.
   rating is low, the gate passed, and the token user is `svc_approver` and
   is not the PR author or a commit author or committer. It re-reads the
   head before and after the review; if the head moved or the review is
-  stale it tries to dismiss the review and exits non-zero. It skips if
-  this token already approved that SHA, and never merges or approves
-  medium or high. `REVIEW_MODE=off` still stops it.
+  stale it tries to dismiss the review and exits non-zero. A read-only
+  `svc_approver` token gets 403 on dismiss, so `ignore_stale_approvals`
+  on master is the guard. It skips if this token already approved that
+  SHA, and never merges or approves medium or high. `REVIEW_MODE=off`
+  still stops it. Pins are read from `versions.yaml` at the PR merge
+  base; an empty or failed fetch fails closed in comment and approve
+  mode.
+- Approver CronJob: `argo-apps/apps/renovate-approver`, shipped with
+  `suspend: true`. Every 15 minutes it runs
+  `scripts/renovate_review.py --mode approve` from a ConfigMap in a
+  digest-pinned `python` image, with the `svc_approver` token from
+  OpenBao `kv/apps/renovate-approver/gitea-token`, key `token`, as
+  `GITEA_TOKEN_BOT`. BrianM enablement: create `svc_approver`; create
+  team ApprovalBots with read access on this repo and add it to master's
+  approvals whitelist; write the token into that OpenBao path; then set
+  `suspend: false` in git (not with kubectl). Leave it suspended until
+  those are done. To stop it, set `suspend: true` in git the same way.
 - Local dry run (prints the comments or would-be approvals, posts nothing):
   `python3 scripts/renovate_review.py --dry-run --token-file <read-only token file>`.
   Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
