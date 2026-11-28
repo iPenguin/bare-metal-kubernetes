@@ -878,14 +878,29 @@ def maybe_approve(api: Gitea, number: int, head_sha: str, rating: Rating,
         "body": "Low risk; approved by the review script.",
     }) or {}
     rid = posted.get("id")
-    if not isinstance(rid, int):
-        raise ApproveError(f"#{number} approve POST did not return a review id")
-    print(f"#{number} approved {head_sha}")
-    confirm_approval(api, number, head_sha, int(rid))
+    try:
+        if not isinstance(rid, int):
+            raise ApproveError(f"#{number} approve POST did not return a review id")
+        print(f"#{number} approved {head_sha}")
+        confirm_approval(api, number, head_sha, rid)
+    except Exception:
+        if isinstance(rid, int):
+            dismiss_review(api, number, rid, "could not confirm approval")
+        raise
+
+
+def dismiss_review(api: Gitea, number: int, review_id: int, why: str) -> None:
+    try:
+        api.call("POST", f"/pulls/{number}/reviews/{review_id}/dismissals",
+                 {"message": why})
+        print(f"#{number} dismissed review {review_id} ({why})")
+    except urllib.error.HTTPError as e:
+        print(f"#{number} could not dismiss review {review_id}: {e.code} {clean(e.reason, 40)}",
+              file=sys.stderr)
 
 
 def confirm_approval(api: Gitea, number: int, head_sha: str, review_id: int) -> None:
-    """If the head moved or the review is stale, dismiss it and fail closed."""
+    """If the head moved or the review is stale, fail closed (caller dismisses)."""
     fresh = api.call("GET", f"/pulls/{number}")
     got = str(((fresh or {}).get("head") or {}).get("sha") or "")
     rev = api.call("GET", f"/pulls/{number}/reviews/{review_id}") or {}
@@ -893,13 +908,6 @@ def confirm_approval(api: Gitea, number: int, head_sha: str, review_id: int) -> 
     if not stale:
         return
     why = "head moved" if got != head_sha else "review is stale"
-    try:
-        api.call("POST", f"/pulls/{number}/reviews/{review_id}/dismissals",
-                 {"message": f"{why} after approve"})
-        print(f"#{number} dismissed review {review_id} ({why})")
-    except urllib.error.HTTPError as e:
-        print(f"#{number} could not dismiss review {review_id}: {e.code} {clean(e.reason, 40)}",
-              file=sys.stderr)
     raise ApproveError(f"#{number} {why} after approve")
 
 

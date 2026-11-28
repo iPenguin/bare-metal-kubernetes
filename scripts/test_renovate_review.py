@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import unittest
 import urllib.error
+from pathlib import Path
 from unittest import mock
 
 import renovate_review as rr
@@ -740,7 +741,7 @@ class Approve(unittest.TestCase):
 
     def api(self, head=SHA, reviews=(), post_error=None, after_head=None,
              after_review=None, login="svc_approver", dismiss_error=None,
-             comments=()):
+             comments=(), posted_id=9, confirm_error=None, confirm_error_on="review"):
         class Api:
             def __init__(self):
                 self.calls = []
@@ -753,18 +754,23 @@ class Approve(unittest.TestCase):
                 self.dismiss_error = dismiss_error
                 self.login = login
                 self.pulls_gets = 0
+                self.posted_id = posted_id
+                self.confirm_error = confirm_error
+                self.confirm_error_on = confirm_error_on
 
             def call(self, method, path, data=None):
                 self.calls.append((method, path, data))
                 if method == "POST" and path == "/pulls/1/reviews":
                     if self.post_error:
                         raise self.post_error
-                    return {"id": 9, "state": "APPROVED", "commit_id": SHA, "stale": False}
+                    return {"id": self.posted_id, "state": "APPROVED", "commit_id": SHA, "stale": False}
                 if method == "POST" and path == "/pulls/1/reviews/9/dismissals":
                     if self.dismiss_error:
                         raise self.dismiss_error
                     return {"ok": True}
                 if method == "GET" and path == "/pulls/1/reviews/9":
+                    if self.confirm_error and self.confirm_error_on == "review":
+                        raise self.confirm_error
                     return self.after_review or {
                         "id": 9, "state": "APPROVED", "commit_id": SHA, "stale": False,
                     }
@@ -778,6 +784,8 @@ class Approve(unittest.TestCase):
                     return {"jobs": JOBS}
                 if path == "/pulls/1" and method == "GET":
                     self.pulls_gets += 1
+                    if self.confirm_error and self.confirm_error_on == "pr" and self.pulls_gets >= 2:
+                        raise self.confirm_error
                     sha = self.head if self.pulls_gets == 1 else (self.after_head or self.head)
                     return pr(head={"ref": "renovate/foo", "sha": sha, "repo": {"full_name": REPO}})
                 if method == "POST" and path == "/issues/1/comments":
@@ -956,6 +964,35 @@ class Approve(unittest.TestCase):
         comment_at = kinds.index(("POST", "/issues/1/comments"))
         review_at = kinds.index(("POST", "/pulls/1/reviews"))
         self.assertLess(comment_at, review_at)
+
+    def test_confirm_get_failure_dismisses_and_fails(self):
+        err = urllib.error.HTTPError("https://git.example/api", 500, "boom", {}, None)
+        for which in ("pr", "review"):
+            with self.subTest(which):
+                api = self.api(confirm_error=err, confirm_error_on=which)
+                with self.assertRaises(urllib.error.HTTPError):
+                    self.run_review(api)
+                self.assertEqual(len(self.posted(api)), 1)
+                self.assertTrue(any(
+                    c[0] == "POST" and c[1] == "/pulls/1/reviews/9/dismissals"
+                    for c in api.calls))
+
+    def test_approve_post_without_int_id_fails(self):
+        api = self.api(posted_id="9")
+        with self.assertRaises(rr.ApproveError) as caught:
+            self.run_review(api)
+        self.assertIn("review id", str(caught.exception))
+        self.assertEqual(len(self.posted(api)), 1)
+        self.assertFalse(any(
+            c[0] == "POST" and "dismissals" in str(c[1]) for c in api.calls))
+
+
+class ApproverManifests(unittest.TestCase):
+    def test_cronjob_script_copy_matches(self):
+        root = Path(__file__).resolve().parents[1]
+        src = root / "scripts" / "renovate_review.py"
+        copy = root / "argo-apps" / "apps" / "renovate-approver" / "renovate_review.py"
+        self.assertEqual(src.read_bytes(), copy.read_bytes())
 
 
 if __name__ == "__main__":

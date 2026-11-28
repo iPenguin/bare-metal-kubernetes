@@ -1,0 +1,92 @@
+---
+# Shipped suspended. Unsuspend only after svc_approver, ApprovalBots, the
+# OpenBao token, and the approvals whitelist are in place.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: renovate-approver
+  labels:
+    app.kubernetes.io/name: renovate-approver
+spec:
+  schedule: "*/15 * * * *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 180
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: renovate-approver
+        spec:
+          serviceAccountName: renovate-approver
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: renovate-approver
+              image: docker.io/library/python:3.12.16-trixie@sha256:9dd21fafb95870b99f9faa703a947d08feeb673048ad556e92ce503d0c086a95
+              imagePullPolicy: IfNotPresent
+              command:
+                - /usr/local/bin/python3
+                - /scripts/renovate_review.py
+                - --mode
+                - approve
+              env:
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+                - name: PYTHONUNBUFFERED
+                  value: "1"
+                - name: TMPDIR
+                  value: /tmp
+                - name: REVIEW_MODE
+                  value: approve
+                - name: GITHUB_SERVER_URL
+                  value: https://git.clt.milco.casa
+                - name: GITHUB_REPOSITORY
+                  value: homelab/bare-metal-kubernetes
+                - name: GITEA_TOKEN_BOT
+                  valueFrom:
+                    secretKeyRef:
+                      name: gitea-token
+                      key: token
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 200m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                privileged: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65534
+                runAsGroup: 65534
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: script
+              configMap:
+                name: renovate-review-script
+            - name: tmp
+              emptyDir:
+                sizeLimit: 16Mi
