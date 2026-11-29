@@ -768,8 +768,42 @@ def _reviewer_http(method: str, url: str, payload: dict | None = None, timeout: 
     return code, parsed
 
 
+# Documented Cursor API key prefix is crsr_ (cursor.com/docs/api). Also
+# catch generic key-like prefixes. A 24+ run of [A-Za-z0-9_] is treated as
+# a secret fragment. The whole result is rejected if any field matches.
+KEYISH_PREFIX = re.compile(r"(?i)(crsr_|sk-|key_|xai-|ak-|rk-|api[_-]?key)")
+LONG_TOKEN = re.compile(r"[A-Za-z0-9_]{24,}")
+APPROVAL_PHRASE = re.compile(
+    r"(?i)\b(approvable|safe[- ]to[- ]merge|approved|approve|lgtm)\b"
+)
+SECURITY_HEADING = "Security review (advisory, LLM output, untrusted, not a gate)"
+
+
+def looks_like_secret(text: str) -> bool:
+    return bool(KEYISH_PREFIX.search(text) or LONG_TOKEN.search(text))
+
+
+def redact_approval_phrases(text: str) -> str:
+    return APPROVAL_PHRASE.sub("[redacted]", text)
+
+
+def _security_fields(result: dict) -> list[str]:
+    fields = [str(result.get("severity") or ""), str(result.get("stance") or "")]
+    for item in result.get("findings") or []:
+        if not isinstance(item, dict):
+            continue
+        fields.extend([
+            str(item.get("file") or ""),
+            str(item.get("severity") or ""),
+            str(item.get("message") or ""),
+        ])
+    return fields
+
+
 def sanitize_security(result: dict) -> dict | None:
     """Schema-check reviewer output. Nothing here is trusted or used to approve."""
+    if any(looks_like_secret(f) for f in _security_fields(result)):
+        return None
     sev = str(result.get("severity") or "").strip().lower()
     if sev not in ("info", "low", "medium", "high", "critical"):
         return None
@@ -785,20 +819,30 @@ def sanitize_security(result: dict) -> dict | None:
             "file": clean(item.get("file") or "", 120),
             "line": line if 0 <= line <= 1_000_000 else 0,
             "severity": clean(item.get("severity") or sev, 20),
-            "message": inert(clean(CONTROL.sub("", str(item.get("message") or "")), 200)),
+            "message": inert(clean(CONTROL.sub("", redact_approval_phrases(str(item.get("message") or ""))), 200)),
         })
-    stance = inert(clean(CONTROL.sub("", str(result.get("stance") or "")), 200))
+    stance = inert(clean(CONTROL.sub("", redact_approval_phrases(str(result.get("stance") or ""))), 200))
+    if any(looks_like_secret(f) for f in _security_fields({"severity": sev, "stance": stance, "findings": findings})):
+        return None
     return {"severity": sev, "findings": findings, "stance": stance}
 
 
+def fence(text: str) -> str:
+    """Wrap text in a fence longer than any backtick run inside it."""
+    longest = max((len(m.group()) for m in re.finditer(r"`+", text)), default=0)
+    ticks = "`" * max(3, longest + 1)
+    return f"{ticks}\n{text}\n{ticks}"
+
+
 def format_security(result: dict) -> str:
-    lines = [f"{result['severity']}"]
+    lines = [result["severity"]]
     if result.get("stance"):
         lines.append(result["stance"])
-    for f in result.get("findings") or []:
-        where = f"`{f['file']}`" + (f":{f['line']}" if f.get("line") else "")
-        msg = f["message"] or "finding"
-        lines.append(f"- {f['severity']}: {where} {msg}")
+    body = [f"- {f['severity']}: {f['file']}" + (f":{f['line']}" if f.get("line") else "") +
+            (f" {f['message']}" if f.get("message") else "")
+            for f in result.get("findings") or []]
+    if body:
+        lines.append(fence("\n".join(body)))
     text = "\n".join(lines)
     return text[:1500] if text else "review failed"
 
@@ -883,7 +927,7 @@ def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], com
         "",
         f"**Approvable**: {approvable_line(problems or [], renovate, rating.level)}",
         "",
-        "**Security review**",
+        "**" + SECURITY_HEADING + "**",
         security_review_line(rating.level, security),
         "",
         f"**To complete the update**: {completion(files, [d for d, _, _ in rating.deps])}",

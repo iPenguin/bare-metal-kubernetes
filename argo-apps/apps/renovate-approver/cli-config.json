@@ -1,6 +1,32 @@
 {
   "permissions": {
-    "allow": ["Read(**/*)"],
-    "deny": ["Shell(*)", "Write(*)", "WebFetch(*)", "Mcp(*:*)"]
+    "allow": [
+      "Read(RUBRIC.md)",
+      "Read(paths.txt)",
+      "Read(rating.txt)",
+      "Read(pr-diff.txt)"
+    ],
+    "deny": [
+      "Shell(*)",
+      "Write(*)",
+      "WebFetch(*)",
+      "Mcp(*:*)",
+      "Read(/proc/**)",
+      "Read(/sys/**)",
+      "Read(/etc/**)",
+      "Read(/work/**)",
+      "Read(/scripts/**)",
+      "Read(/config/**)",
+      "Read(/run/**)",
+      "Read(/var/run/**)",
+      "Read(/root/**)",
+      "Read(/usr/**)",
+      "Read(/opt/**)",
+      "Read(/var/**)",
+      "Read(/dev/**)",
+      "Read(/boot/**)",
+      "Read(/lib/**)",
+      "Read(/lib64/**)"
+    ]
   }
 }

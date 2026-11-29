@@ -341,3 +341,50 @@ class KubeconformTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class ApproverServiceTests(unittest.TestCase):
+    def test_clusterip_or_default_is_ok(self):
+        text = """
+apiVersion: v1
+kind: Service
+metadata:
+  name: renovate-reviewer
+  namespace: renovate-approver
+spec:
+  type: ClusterIP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: implied
+  namespace: renovate-approver
+spec: {}
+"""
+        v.check_approver_services(text, "demo")
+
+    def test_other_namespaces_are_ignored(self):
+        text = """
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitea-http
+  namespace: gitea
+spec:
+  type: LoadBalancer
+"""
+        v.check_approver_services(text, "demo")
+
+    def test_nodeport_in_approver_ns_fails(self):
+        text = """
+apiVersion: v1
+kind: Service
+metadata:
+  name: renovate-reviewer
+  namespace: renovate-approver
+spec:
+  type: NodePort
+"""
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.check_approver_services(text, "demo")
+        self.assertIn("ClusterIP", str(ctx.exception))
+        self.assertIn("NodePort", str(ctx.exception))

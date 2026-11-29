@@ -76,6 +76,9 @@ spec:
               protocol: UDP
             - port: "53"
               protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
     - toFQDNs:
         - matchPattern: "*.cursor.sh"
         - matchPattern: "*.cursorapi.com"

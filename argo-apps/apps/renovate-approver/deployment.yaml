@@ -2,8 +2,9 @@
 # replicas: 0 until the Harbor image exists, the Cursor key is in OpenBao,
 # and the AppProject whitelist has been applied. replicas: 0 is also a
 # kill switch (together with REVIEWER_MODE=off).
-# Image digest is pinned after the first master build of
-# .gitea/workflows/renovate-reviewer.yaml.
+# The tag below is intentionally unpullable. A follow-up must set both
+# image: harbor.clt.milco.casa/homelab/renovate-reviewer@sha256:<digest>
+# and replicas: 1 together after the first master image build.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -31,8 +32,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: renovate-reviewer
-          # Pin the digest after the first successful image build on master.
-          image: harbor.clt.milco.casa/homelab/renovate-reviewer:latest
+          image: harbor.clt.milco.casa/homelab/renovate-reviewer:unpinned-do-not-scale
           imagePullPolicy: IfNotPresent
           command:
             - /usr/local/bin/python3

@@ -281,24 +281,31 @@ Reviewer live setup, in order, after this PR is merged and pushed to GitHub
 (Argo CD tracks GitHub):
 
 1. Wait for `.gitea/workflows/renovate-reviewer.yaml` to build and push
-   `harbor.clt.milco.casa/homelab/renovate-reviewer` on master. Pin that
-   image digest on the Deployment in a follow-up (it ships as `:latest`
-   with `replicas: 0` until then).
-2. Apply the AppProject whitelist so Deployment and Service are allowed.
+   `harbor.clt.milco.casa/homelab/renovate-reviewer` on master (the job
+   also tags `sha-<12-char git sha>`). The Deployment image is
+   `:unpinned-do-not-scale`, which is intentionally unpullable, so a
+   scale-up fails closed until a follow-up sets both
+   `image: ...@sha256:<digest>` and `replicas: 1` together.
+2. Enable Harbor tag immutability on the `homelab` project so those tags
+   cannot be overwritten. `.gitea/workflows/ai-base.yaml` still pushes
+   a mutable `:latest` (and has no `github.ref == master` job guard);
+   tightening that is a separate stream and is not changed here.
+3. Apply the AppProject whitelist so Deployment and Service are allowed.
    Bootstrap is not Argo-synced: `kubectl apply -k argo-apps/bootstrap`.
-3. Put the Cursor API key in OpenBao at
+4. Put the Cursor API key in OpenBao at
    `kv/apps/renovate-approver/cursor-api-key`, field `token`. Do not record
    the value in git or chat.
-4. After the image is pinned and the key is in OpenBao, set the reviewer
-   Deployment `replicas: 1` in git.
-5. On the first run, observe egress hosts and tighten the reviewer's
+5. After the digest is pinned and the key is in OpenBao, set `replicas: 1`
+   in the same follow-up that pins `@sha256`.
+6. On the first run, observe egress hosts and tighten the reviewer's
    `toFQDNs` if the documented wildcards are wider than needed. Confirm
    the CLI `--model` slug with `agent models` if `grok-4.5` is rejected.
-6. Check Cursor usage on the account's usage page.
+7. Check Cursor usage on the account's usage page.
 
-The exact CLI model id, whether `agent update` can be disabled, Cilium
-`toFQDNs` wildcard behaviour here, and how a headless run maps onto the
-weekly Cursor-model pool are unverified.
+The exact CLI model id, whether `agent update` can be disabled, whether
+the CLI permission deny actually blocks procfs reads, Cilium `toFQDNs`
+wildcard behaviour here, and how a headless run maps onto the weekly
+Cursor-model pool are unverified.
 
 ## Test apps
 

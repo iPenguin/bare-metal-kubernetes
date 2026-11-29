@@ -29,6 +29,8 @@ env:
 
 jobs:
   build:
+    # Guard workflow_dispatch and any other event so this job only runs on master.
+    if: github.ref == 'refs/heads/master'
     # Docker socket and Harbor credentials (argo-apps/apps/gitea/actions-build-values.yaml).
     # Image-build workflows only, never on pull_request (scripts/check-runner-labels.py).
     runs-on: docker-build
@@ -40,12 +42,17 @@ jobs:
       - name: Resolve base image
         id: base
         run: |
-          name=$(sed -n 's/^ARG BASE_IMAGE=//p' "$CONTEXT/Dockerfile")
-          if [ -z "$name" ]; then
+          raw=$(sed -n 's/^ARG BASE_IMAGE=//p' "$CONTEXT/Dockerfile")
+          if [ -z "$raw" ]; then
             echo "no ARG BASE_IMAGE default in $CONTEXT/Dockerfile" >&2
             exit 1
           fi
-          digest=$(docker run --rm "$SKOPEO" inspect --no-tags "docker://$name" | jq -r .Digest)
+          name=${raw%@sha256:*}
+          if [ "$raw" != "$name" ]; then
+            digest="sha256:${raw##*@sha256:}"
+          else
+            digest=$(docker run --rm "$SKOPEO" inspect --no-tags "docker://$name" | jq -r .Digest)
+          fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "base image: $name@$digest"
@@ -88,6 +95,7 @@ jobs:
           REVISION: ${{ github.sha }}
         run: |
           date_tag=$(date -u +%Y%m%d)
+          sha_tag="sha-${REVISION::12}"
           docker build \
             --pull \
             --provenance=false \
@@ -98,6 +106,8 @@ jobs:
             --label "org.opencontainers.image.revision=$REVISION" \
             --tag "$IMAGE:latest" \
             --tag "$IMAGE:$date_tag" \
+            --tag "$IMAGE:$sha_tag" \
             "$CONTEXT"
           docker push "$IMAGE:latest"
           docker push "$IMAGE:$date_tag"
+          docker push "$IMAGE:$sha_tag"

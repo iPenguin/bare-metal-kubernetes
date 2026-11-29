@@ -1,7 +1,8 @@
 # Reviewer image: public Python base plus a checksum-pinned Cursor CLI.
 # Built by .gitea/workflows/renovate-reviewer.yaml into
 # harbor.clt.milco.casa/homelab/renovate-reviewer.
-ARG BASE_IMAGE=docker.io/library/python:3.12.16-trixie
+# renovate: datasource=docker depName=python
+ARG BASE_IMAGE=docker.io/library/python:3.12.16-trixie@sha256:9dd21fafb95870b99f9faa703a947d08feeb673048ad556e92ce503d0c086a95
 FROM ${BASE_IMAGE}
 
 # Cursor CLI version as published at https://cursor.com/install
@@ -13,7 +14,6 @@ ARG CURSOR_AGENT_SHA256=7663b1c5d1b56e095ef8e23bef38d66df6cfd665c4873470214e0e41
 
 RUN apt-get update \
   && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    ca-certificates \
     curl \
   && curl -fsSL -o /tmp/agent-cli-package.tar.gz \
     "https://downloads.cursor.com/lab/${CURSOR_AGENT_VERSION}/linux/x64/agent-cli-package.tar.gz" \
@@ -23,6 +23,8 @@ RUN apt-get update \
   && ln -s /opt/cursor-agent/cursor-agent /usr/local/bin/agent \
   && ln -s /opt/cursor-agent/cursor-agent /usr/local/bin/cursor-agent \
   && rm -f /tmp/agent-cli-package.tar.gz \
+  && apt-get purge -y curl \
+  && apt-get autoremove -y --purge \
   && rm -rf /var/lib/apt/lists/* \
   && chmod -R a+rX /opt/cursor-agent
 
