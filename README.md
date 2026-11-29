@@ -52,11 +52,12 @@ in `group_vars/all/network.yaml` is `network_hosts`.
 Gitea Actions workflow `pr-checks` (`.gitea/workflows/pr-checks.yaml`) runs on
 pull requests and on pushes to `master`. The Python checks (pre-commit,
 detect-secrets, ansible-lint, playbook syntax, yamllint, the
-`minimumReleaseAge` script, and gitleaks) share one job so they cannot race
+`minimumReleaseAge` script, Argo app rendering with kubeconform, and gitleaks) share one job so they cannot race
 `setup-python` on the shared runner toolcache. `renovate-config-validator`
 runs in the digest-pinned Renovate image. CI installs
 `pip install --require-hashes -r requirements-ci.lock` (regenerate from
-`requirements-ci.txt` with `pip-compile --generate-hashes`). gitleaks is SHA-pinned; its allowlists cover
+`requirements-ci.txt` with `pip-compile --generate-hashes`). gitleaks, helm, kustomize and kubeconform are downloaded at pinned versions with
+sha256 checks (see `docs/apps.md`, "Argo app validation"). gitleaks' allowlists cover
 the detect-secrets baseline, SealedSecret ciphertext, and the pending kubeadm
 bootstrap token. yamllint uses the repo `.yamllint`, which excludes `argo-apps/`
 and `images/`.
