@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -63,7 +64,7 @@ RENOVATE_LOGIN = "svc_renovate"
 BOT_LOGIN = "svc_grokbot"
 APPROVER_LOGIN = "svc_approver"
 # Job budget, matching CronJob activeDeadlineSeconds unless overridden.
-DEFAULT_BUDGET_SECONDS = 180
+DEFAULT_BUDGET_SECONDS = 150
 APPROVE_RESERVE_SECONDS = 30
 BRANCH_PREFIX = "renovate/"
 REQUIRED_CHECKS = "pr-checks / *"
@@ -724,15 +725,136 @@ def approvable_line(problems: list[str], renovate: bool, level: int) -> str:
     return "yes"
 
 
-def security_review_line(level: int) -> str:
-    """Placeholder for Phase 2. The reviewer is not deployed yet."""
+def reviewer_mode() -> str:
+    raw = (os.environ.get("REVIEWER_MODE") or os.environ.get("GROKFIX_MODE") or "review").strip().lower()
+    return raw or "review"
+
+
+def reviewer_url() -> str:
+    return (os.environ.get("REVIEWER_URL") or "").strip().rstrip("/")
+
+
+def review_diff_hash(diff: str) -> str:
+    return hashlib.sha256(diff.encode("utf-8", "replace")).hexdigest()[:32]
+
+
+class ReviewerDown(Exception):
+    """Reviewer is unset, off-line, or returned a transport error."""
+
+
+def _reviewer_http(method: str, url: str, payload: dict | None = None, timeout: int = 3) -> tuple[int, dict]:
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    headers = {"Accept": "application/json"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read(64_000)
+            code = resp.status
+    except urllib.error.HTTPError as exc:
+        body = exc.read(64_000)
+        code = exc.code
+        if code >= 500:
+            raise ReviewerDown(f"HTTP {code}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ReviewerDown(clean(str(exc), 80)) from exc
+    try:
+        parsed = json.loads(body.decode("utf-8")) if body else {}
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ReviewerDown("invalid json") from exc
+    if not isinstance(parsed, dict):
+        raise ReviewerDown("invalid json")
+    return code, parsed
+
+
+def sanitize_security(result: dict) -> dict | None:
+    """Schema-check reviewer output. Nothing here is trusted or used to approve."""
+    sev = str(result.get("severity") or "").strip().lower()
+    if sev not in ("info", "low", "medium", "high", "critical"):
+        return None
+    findings_in = result.get("findings") or []
+    if not isinstance(findings_in, list):
+        return None
+    findings = []
+    for item in findings_in[:20]:
+        if not isinstance(item, dict):
+            continue
+        line = item.get("line") if isinstance(item.get("line"), int) else 0
+        findings.append({
+            "file": clean(item.get("file") or "", 120),
+            "line": line if 0 <= line <= 1_000_000 else 0,
+            "severity": clean(item.get("severity") or sev, 20),
+            "message": inert(clean(CONTROL.sub("", str(item.get("message") or "")), 200)),
+        })
+    stance = inert(clean(CONTROL.sub("", str(result.get("stance") or "")), 200))
+    return {"severity": sev, "findings": findings, "stance": stance}
+
+
+def format_security(result: dict) -> str:
+    lines = [f"{result['severity']}"]
+    if result.get("stance"):
+        lines.append(result["stance"])
+    for f in result.get("findings") or []:
+        where = f"`{f['file']}`" + (f":{f['line']}" if f.get("line") else "")
+        msg = f["message"] or "finding"
+        lines.append(f"- {f['severity']}: {where} {msg}")
+    text = "\n".join(lines)
+    return text[:1500] if text else "review failed"
+
+
+def fetch_security_review(level: int, number: int, sha: str, diff: str, files: list[str],
+                          reasons: list[str]) -> str:
+    """Ask the reviewer for a result, or return a status line. Never raises into approval."""
     if level == LOW:
         return "not run (low)"
-    return "pending (Phase 2; reviewer not deployed)"
+    if reviewer_mode() == "off":
+        return "not run (off)"
+    url = reviewer_url()
+    if not url:
+        return "unavailable"
+    dh = review_diff_hash(diff)
+    try:
+        code, body = _reviewer_http("GET", f"{url}/result?sha={sha}&diff_hash={dh}")
+    except ReviewerDown:
+        return "unavailable"
+    if code == 200 and body.get("status") == "ok":
+        cleaned = sanitize_security(body)
+        return format_security(cleaned) if cleaned else "review failed"
+    if code == 200 and body.get("status") == "pending":
+        return "pending"
+    if code == 200 and body.get("status") == "failed":
+        return "review failed"
+    if code not in (404, 200):
+        return "unavailable"
+    payload = {
+        "number": number,
+        "sha": sha,
+        "diff": diff[:800_000],
+        "files": files[:200],
+        "rating": LEVELS[level],
+        "reasons": reasons[:30],
+        "diff_hash": dh,
+    }
+    try:
+        post_code, post = _reviewer_http("POST", f"{url}/review", payload)
+    except ReviewerDown:
+        return "unavailable"
+    if post_code in (202, 200) or post.get("status") in ("pending", "ok"):
+        return "pending"
+    if post_code >= 500 or post.get("status") in ("no_key", "off"):
+        return "unavailable"
+    return "review failed"
+
+
+def security_review_line(level: int, review: str | None = None) -> str:
+    if review is not None:
+        return review
+    return "not run (low)" if level == LOW else "unavailable"
 
 
 def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], commits: list[dict], run_id: str,
-           problems: list[str] | None = None, renovate: bool = True) -> str:
+           problems: list[str] | None = None, renovate: bool = True, security: str | None = None) -> str:
     checks = ", ".join(
         f"`{clean(s.get('context', ''), 120)}` {clean(s.get('status'), 20)}"
         for s in statuses if fnmatch.fnmatchcase(s.get("context", ""), REQUIRED_CHECKS)
@@ -762,7 +884,7 @@ def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], com
         f"**Approvable**: {approvable_line(problems or [], renovate, rating.level)}",
         "",
         "**Security review**",
-        security_review_line(rating.level),
+        security_review_line(rating.level, security),
         "",
         f"**To complete the update**: {completion(files, [d for d, _, _ in rating.deps])}",
         "",
@@ -918,7 +1040,9 @@ def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run:
     rating = rate(deps, files, labels, pins, diff, require_table=renovate)
     if pin_problems:
         rating.raise_to(MEDIUM, "could not load versions.yaml at the merge base")
-    body = render(head_sha, rating, files, statuses, commits, run_id, problems, renovate)
+    # Reviewer output is untrusted and is never passed to maybe_approve.
+    security = fetch_security_review(rating.level, n, head_sha, diff, files, rating.reasons)
+    body = render(head_sha, rating, files, statuses, commits, run_id, problems, renovate, security)
     print(f"#{n} {LEVELS[rating.level].upper()} gate: {'pass' if not problems else 'blocked: ' + '; '.join(problems)}")
     if mode == "approve":
         check_approver(api, pr, commits)

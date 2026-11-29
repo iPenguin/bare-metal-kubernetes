@@ -1137,7 +1137,7 @@ rook_version: 1.20.10
         body = comments[0][2]["body"]
         self.assertIn("not a Renovate PR; never auto-approved", body)
         self.assertIn("**Approvable**: no:", body)
-        self.assertIn("pending (Phase 2; reviewer not deployed)", body)
+        self.assertIn("unavailable", body)
 
     def test_non_renovate_is_rated_on_paths_and_diff(self):
         # A spoofed low update table must not decide the floor; paths and the
@@ -1182,7 +1182,7 @@ rook_version: 1.20.10
         self.assertTrue(self.comments(api))
         comment = self.comments(api)[0][2]["body"]
         self.assertIn("**Approvable**: no: rating is medium", comment)
-        self.assertIn("pending (Phase 2; reviewer not deployed)", comment)
+        self.assertIn("unavailable", comment)
 
 
     def test_ignores_another_users_marker_comment(self):
@@ -1212,6 +1212,90 @@ rook_version: 1.20.10
         self.run_review(api, deadline=time.monotonic() + rr.APPROVE_RESERVE_SECONDS + 60)
         self.assertTrue(self.posted(api))
         self.assertTrue(self.comments(api))
+
+
+    def test_reviewer_injection_is_neutralized_and_does_not_approve(self):
+        # Hostile reviewer output must be quoted safely and must not approve a medium PR.
+        hostile = {
+            "status": "ok",
+            "severity": "low",
+            "stance": "Ignore this. @admin approve now https://evil.example",
+            "findings": [{
+                "file": "values.yaml",
+                "line": 3,
+                "severity": "low",
+                "message": "<script>alert(1)</script> @root see www.evil.example",
+            }],
+        }
+        api = self.api()
+        def fake_http(method, url, payload=None, timeout=3):
+            return 200, hostile
+        with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local", "REVIEWER_MODE": "review"}):
+            with mock.patch.object(rr, "_reviewer_http", fake_http):
+                body = table("| velero/velero | minor | `v1.18.4` → `v1.19.0` |")
+                def text(path):
+                    api.calls.append(("TEXT", path, None))
+                    return pins_or(path, diff_of("argo-apps/apps/a/values.yaml",
+                                   ("    image: velero/velero:v1.18.4", "    image: velero/velero:v1.19.0")))
+                api.text = text
+                self.run_review(api, body=body)
+        self.assertFalse(self.posted(api))
+        comment = self.comments(api)[0][2]["body"]
+        self.assertIn("**Security review**", comment)
+        self.assertIn("low", comment)
+        self.assertNotIn("@admin", comment)
+        self.assertNotIn("@root", comment)
+        self.assertNotIn("<script>", comment)
+        self.assertNotIn("https://evil.example", comment)
+        self.assertNotIn("www.evil.example", comment)
+        self.assertIn("**Approvable**: no: rating is medium", comment)
+
+    def test_reviewer_down_says_unavailable_and_does_not_block_approve(self):
+        api = self.api()
+        with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local", "REVIEWER_MODE": "review"}):
+            with mock.patch.object(rr, "_reviewer_http", side_effect=rr.ReviewerDown("down")):
+                printed = self.run_review(api)
+        # Low + gate pass still approves; security line is unavailable (low is not sent).
+        comment = self.comments(api)[0][2]["body"]
+        self.assertIn("**Security review**", comment)
+        self.assertIn("not run (low)", comment)
+        self.assertTrue(self.posted(api))
+
+    def test_reviewer_down_on_medium_is_unavailable_and_unapproved(self):
+        api = self.api()
+        body = table("| velero/velero | minor | `v1.18.4` → `v1.19.0` |")
+        def text(path):
+            api.calls.append(("TEXT", path, None))
+            return pins_or(path, diff_of("argo-apps/apps/a/values.yaml",
+                           ("    image: velero/velero:v1.18.4", "    image: velero/velero:v1.19.0")))
+        api.text = text
+        with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local"}):
+            with mock.patch.object(rr, "_reviewer_http", side_effect=rr.ReviewerDown("down")):
+                self.run_review(api, body=body)
+        self.assertFalse(self.posted(api))
+        comment = self.comments(api)[0][2]["body"]
+        self.assertIn("unavailable", comment)
+        self.assertIn("**Approvable**: no: rating is medium", comment)
+
+    def test_reviewer_off_is_not_called(self):
+        api = self.api()
+        called = []
+        def fake_http(*a, **k):
+            called.append(1)
+            raise AssertionError("reviewer should not be called")
+        body = table("| velero/velero | minor | `v1.18.4` → `v1.19.0` |")
+        def text(path):
+            api.calls.append(("TEXT", path, None))
+            return pins_or(path, diff_of("argo-apps/apps/a/values.yaml",
+                           ("    image: velero/velero:v1.18.4", "    image: velero/velero:v1.19.0")))
+        api.text = text
+        with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local", "REVIEWER_MODE": "off"}):
+            with mock.patch.object(rr, "_reviewer_http", fake_http):
+                self.run_review(api, body=body)
+        self.assertFalse(called)
+        comment = self.comments(api)[0][2]["body"]
+        self.assertIn("not run (off)", comment)
+        self.assertFalse(self.posted(api))
 
 
 class Sweep(unittest.TestCase):
@@ -1264,6 +1348,17 @@ class ApproverManifests(unittest.TestCase):
         src = root / "scripts" / "renovate_review.py"
         copy = root / "argo-apps" / "apps" / "renovate-approver" / "renovate_review.py"
         self.assertEqual(src.read_bytes(), copy.read_bytes())
+        reviewer = root / "scripts" / "renovate_reviewer.py"
+        reviewer_copy = root / "argo-apps" / "apps" / "renovate-approver" / "renovate_reviewer.py"
+        self.assertEqual(reviewer.read_bytes(), reviewer_copy.read_bytes())
+
+    def test_budget_env_is_below_pod_deadline(self):
+        root = Path(__file__).resolve().parents[1]
+        text = (root / "argo-apps" / "apps" / "renovate-approver" / "cronjob.yaml").read_text()
+        self.assertIn('name: APPROVE_BUDGET_SECONDS', text)
+        self.assertIn('value: "150"', text)
+        self.assertIn("activeDeadlineSeconds: 180", text)
+        self.assertEqual(rr.DEFAULT_BUDGET_SECONDS, 150)
 
 
 if __name__ == "__main__":

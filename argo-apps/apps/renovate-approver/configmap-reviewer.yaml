@@ -1,0 +1,9 @@
+---
+# REVIEWER_MODE=off stops new Cursor calls without scaling the Deployment.
+# replicas: 0 on the reviewer Deployment is the other kill switch.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: renovate-reviewer-config
+data:
+  REVIEWER_MODE: review

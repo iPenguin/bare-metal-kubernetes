@@ -5,7 +5,7 @@ metadata:
   name: renovate-approver
   namespace: argocd
 spec:
-  description: Renovate PR approver CronJob
+  description: Renovate PR approver CronJob and reviewer Deployment
   destinations:
     - namespace: renovate-approver
       server: '*'
@@ -20,6 +20,10 @@ spec:
       kind: ConfigMap
     - group: ''
       kind: ServiceAccount
+    - group: ''
+      kind: Service
+    - group: apps
+      kind: Deployment
     - group: batch
       kind: CronJob
     - group: cilium.io

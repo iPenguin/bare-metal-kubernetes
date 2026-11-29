@@ -1,7 +1,6 @@
 ---
-# Deny all ingress and all egress except cluster DNS and HTTPS to Gitea
-# (git.clt.milco.casa, served by Traefik on 8443). Same Traefik path as
-# the Gitea Actions runner policy.
+# Deny all ingress and all egress except cluster DNS, HTTPS to Gitea
+# (git.clt.milco.casa, served by Traefik on 8443), and the reviewer Service.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -31,4 +30,57 @@ spec:
       toPorts:
         - ports:
             - port: "8443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: renovate-reviewer
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+---
+# Reviewer: ingress only from approver pods. Egress is DNS plus Cursor
+# hosts. Official CLI docs allowlist *.cursor.sh and *.cursorapi.com.
+# agent --help on 2026.11.22-e9042b2 defaults --endpoint to
+# https://api2.cursor.sh (covered by *.cursor.sh). Other concrete
+# FQDNs for a plain `agent -p` run are unverified. downloads.cursor.com
+# is included in case the CLI checks for updates. Tighten after the
+# first observed run.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: renovate-reviewer
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: renovate-reviewer
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: renovate-approver
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toFQDNs:
+        - matchPattern: "*.cursor.sh"
+        - matchPattern: "*.cursorapi.com"
+        - matchName: downloads.cursor.com
+      toPorts:
+        - ports:
+            - port: "443"
               protocol: TCP
