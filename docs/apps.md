@@ -203,11 +203,49 @@ alone. The comment states that it is the current review and that older
 deleted. Quoted text can't @mention or link. The comment shows the
 deterministic rating, CI statuses, commit authors, `Approvable: yes` or
 `no: <reasons>`, and a **Security review** section reserved for Phase 2
-(`not run (low)` or `pending (Phase 2; reviewer not deployed)`).
+(`not run (low)`, `not run (off)`, `pending`, `unavailable`,
+`review failed`, or the sanitized severity and findings).
 The CronJob processes Renovate PRs first. Approval is skipped (the comment
 is still posted) when fewer than 30 seconds remain in the job budget
-(`APPROVE_BUDGET_SECONDS`, which must match `activeDeadlineSeconds`,
-default 180). A failure on one PR is logged and the sweep continues.
+(`APPROVE_BUDGET_SECONDS`, default 150, 30s less than
+`activeDeadlineSeconds` 180). A failure on one PR is logged and the sweep
+continues.
+
+Medium and high PRs are sent to the reviewer Deployment in the same
+namespace (`POST /review`, later `GET /result`). The reviewer runs
+`agent -p --mode ask` and holds only `CURSOR_API_KEY` (no Gitea token).
+Each job writes the official CLI schema (`version: 1`, `editor.vimMode:
+false`, `sandbox.readBoundary: workspace`, and the Read allow/deny list)
+to a per-job HOME under `/work` (denied to the agent) and a
+permissions-only `.cursor/cli.json` in the workspace under `/tmp`. There
+is no committed `cli-config.json` or ConfigMap for it. Stance and
+message fields are capped at 160 characters and findings at 8. The
+reviewer rejects a result if, after stripping everything except
+`[A-Za-z0-9]`, any 8-character window of the API key (with the `crsr_`
+prefix dropped), the reverse of that, or a substring of the key's hex or
+base64 encodings (all three base64 alignments) appears in stdout+stderr
+or in `json.dumps` of the parsed findings. Leak windows are compared
+case-insensitively (both the haystack and the hex/base64 needles are
+lowercased). The approver rejects a whitespace-separated token that,
+after punctuation is stripped, is 24 or more alphanumerics with at
+least 6 letters and 6 digits, or a key-like prefix anchored at a
+non-alphanumeric boundary (so words such as `network-policy` and
+`automountServiceAccountToken` still pass, as does ordinary review
+text with version bumps, ports, short app paths, a bare sha256 hex, a
+40-character git SHA, or an `image@sha256:<hex>` digest). All-hex
+digest and SHA tokens are replaced with `<digest>` before that token
+check. Joined field
+groups are checked for those prefixes only, so a prefix spread across
+findings is still caught; a key split by spaces is left to the
+reviewer window check. Approval-like phrases
+including approve, approval, approves, LGTM, safe/OK to merge, and
+"no issues" are redacted. Findings are fenced after they are capped, so
+the closing fence always survives the 1500-character comment budget.
+Reviewer output is also passed through `clean()` and `inert()` and is
+never used for approval. If the reviewer is down the comment says
+`unavailable` and the rating and approvals are unchanged. The job store
+evicts the oldest finished job when it would otherwise exceed 200
+entries.
 
 The Gitea team is Approvers, with access only on `bare-metal-kubernetes`;
 `svc_approver` is its only member and it is on master's approvals whitelist
@@ -260,14 +298,49 @@ issues, which is enough to comment on any PR in this repo.
   merge base; an empty or failed fetch is a gate failure (still commented,
   never approved).
 - Kill switch: set `suspend: true` on the CronJob in git (not with kubectl),
-  or set the CronJob's `REVIEW_MODE` env to `off`. The Actions comment
-  workflow (`.gitea/workflows/renovate-review.yaml`) is retired. After this
-  change is live, delete the unused repo Actions secret `SVC_GROKBOT_TOKEN`
-  (if nothing else uses it) and the unused repo Actions variable
-  `REVIEW_MODE`. Do not record secret values in git.
+  or set the CronJob's `REVIEW_MODE` env to `off`. To stop Cursor calls only,
+  set `REVIEWER_MODE=off` on ConfigMap `renovate-reviewer-config`, or set
+  the reviewer Deployment `replicas: 0`. The Actions comment workflow is
+  retired; its repo secret and variable were removed.
 - Local dry run (prints the would-be comments, posts nothing):
   `python3 scripts/renovate_review.py --dry-run --token-file <read-only token file>`.
   Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
+
+Reviewer live setup, in order, after this PR is merged and pushed to GitHub
+(Argo CD tracks GitHub):
+
+1. Wait for `.gitea/workflows/renovate-reviewer.yaml` to build and push
+   `harbor.clt.milco.casa/homelab/renovate-reviewer` on master (the job
+   also tags `sha-<12-char git sha>`). The Deployment image is
+   `:unpinned-do-not-scale`, which is intentionally unpullable, so a
+   scale-up fails closed until a follow-up sets both
+   `image: ...@sha256:<digest>` and `replicas: 1` together.
+2. Enable Harbor tag immutability on the `homelab` project so those tags
+   cannot be overwritten. `.gitea/workflows/ai-base.yaml` still pushes
+   a mutable `:latest` (and has no `github.ref == master` job guard);
+   tightening that is a separate stream and is not changed here.
+3. Apply the AppProject whitelist so Deployment and Service are allowed.
+   Bootstrap is not Argo-synced: `kubectl apply -k argo-apps/bootstrap`.
+4. Put the Cursor API key in OpenBao at
+   `kv/apps/renovate-approver/cursor-api-key`, field `token`. Do not record
+   the value in git or chat.
+5. After the digest is pinned and the key is in OpenBao, set `replicas: 1`
+   in the same follow-up that pins `@sha256`.
+6. On the first run, observe egress hosts and tighten the reviewer's
+   `toFQDNs` if the documented wildcards are wider than needed. Confirm
+   the CLI `--model` slug with `agent models` if `grok-4.5` is rejected.
+7. Check Cursor usage on the account's usage page.
+8. After go-live, canary the leak filters (do not use the production
+   key). Briefly set a fake `CURSOR_API_KEY` on the reviewer, open or
+   use a medium/high PR whose diff asks the agent to read
+   `/proc/self/environ`, and confirm the sticky comment does not
+   contain the fake key and that the security section is `review failed`
+   or otherwise redacts the leak. Restore the real key afterwards.
+
+The exact CLI model id, whether `agent update` can be disabled, whether
+the CLI permission deny actually blocks procfs reads, Cilium `toFQDNs`
+wildcard behaviour here, and how a headless run maps onto the weekly
+Cursor-model pool are unverified.
 
 ## Test apps
 

@@ -1,0 +1,111 @@
+---
+# replicas: 0 until the Harbor image exists, the Cursor key is in OpenBao,
+# and the AppProject whitelist has been applied. replicas: 0 is also a
+# kill switch (together with REVIEWER_MODE=off).
+# The tag below is intentionally unpullable. A follow-up must set both
+# image: harbor.clt.milco.casa/homelab/renovate-reviewer@sha256:<digest>
+# and replicas: 1 together after the first master image build.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: renovate-reviewer
+  labels:
+    app.kubernetes.io/name: renovate-reviewer
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: renovate-reviewer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: renovate-reviewer
+    spec:
+      serviceAccountName: renovate-reviewer
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: renovate-reviewer
+          image: harbor.clt.milco.casa/homelab/renovate-reviewer:unpinned-do-not-scale
+          imagePullPolicy: IfNotPresent
+          command:
+            - /usr/local/bin/python3
+            - /scripts/renovate_reviewer.py
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: HOME
+              value: /work
+            - name: TMPDIR
+              value: /tmp
+            # Exact CLI model id is unverified; override after `agent models`.
+            - name: CURSOR_MODEL
+              value: grok-4.5
+            - name: REVIEWER_MODE
+              valueFrom:
+                configMapKeyRef:
+                  name: renovate-reviewer-config
+                  key: REVIEWER_MODE
+            - name: CURSOR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: cursor-api-key
+                  key: token
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            capabilities:
+              drop:
+                - ALL
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          volumeMounts:
+            - name: script
+              mountPath: /scripts
+              readOnly: true
+            - name: work
+              mountPath: /work
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: script
+          configMap:
+            name: renovate-reviewer-script
+        - name: work
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

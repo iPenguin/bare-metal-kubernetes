@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -63,7 +64,7 @@ RENOVATE_LOGIN = "svc_renovate"
 BOT_LOGIN = "svc_grokbot"
 APPROVER_LOGIN = "svc_approver"
 # Job budget, matching CronJob activeDeadlineSeconds unless overridden.
-DEFAULT_BUDGET_SECONDS = 180
+DEFAULT_BUDGET_SECONDS = 150
 APPROVE_RESERVE_SECONDS = 30
 BRANCH_PREFIX = "renovate/"
 REQUIRED_CHECKS = "pr-checks / *"
@@ -724,15 +725,250 @@ def approvable_line(problems: list[str], renovate: bool, level: int) -> str:
     return "yes"
 
 
-def security_review_line(level: int) -> str:
-    """Placeholder for Phase 2. The reviewer is not deployed yet."""
+def reviewer_mode() -> str:
+    raw = (os.environ.get("REVIEWER_MODE") or os.environ.get("GROKFIX_MODE") or "review").strip().lower()
+    return raw or "review"
+
+
+def reviewer_url() -> str:
+    return (os.environ.get("REVIEWER_URL") or "").strip().rstrip("/")
+
+
+def review_diff_hash(diff: str) -> str:
+    return hashlib.sha256(diff.encode("utf-8", "replace")).hexdigest()[:32]
+
+
+class ReviewerDown(Exception):
+    """Reviewer is unset, off-line, or returned a transport error."""
+
+
+def _reviewer_http(method: str, url: str, payload: dict | None = None, timeout: int = 3) -> tuple[int, dict]:
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    headers = {"Accept": "application/json"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            body = resp.read(64_000)
+            code = resp.status
+    except urllib.error.HTTPError as exc:
+        body = exc.read(64_000)
+        code = exc.code
+        if code >= 500:
+            raise ReviewerDown(f"HTTP {code}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise ReviewerDown(clean(str(exc), 80)) from exc
+    try:
+        parsed = json.loads(body.decode("utf-8")) if body else {}
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ReviewerDown("invalid json") from exc
+    if not isinstance(parsed, dict):
+        raise ReviewerDown("invalid json")
+    return code, parsed
+
+
+# Documented Cursor API key prefix is crsr_ (cursor.com/docs/api). Also
+# catch generic key-like prefixes, anchored so rk-/sk- cannot match inside
+# words like network-policy or disk-pressure. Digit-heavy tokens are
+# checked per whitespace-separated token after punctuation is stripped:
+# 24+ alphanumerics with at least 6 letters and 6 digits. All-hex 40-char
+# git SHAs and 64-char sha256 digests (bare or in an image@sha256: ref)
+# are replaced with "<digest>" first, so digest-bump reviews are not
+# rejected. Joining every field and stripping punctuation first rejected
+# ordinary review text (version bumps, ports, short paths).
+KEYISH_PREFIX = re.compile(
+    r"(?i)(?<![A-Za-z0-9])(crsr_|sk-|key_|xai-|ak-|rk-|api[_-]?key)"
+)
+APPROVAL_PHRASE = re.compile(
+    r"(?i)\b(approvable|approves|approval|safe[- ]to[- ]merge|ok[- ]to[- ]merge|"
+    r"approved|approve|lgtm|no[- ]issues)\b"
+)
+SECURITY_HEADING = "Security review (advisory, LLM output, untrusted, not a gate)"
+# Applied before punctuation is stripped so image@sha256:<hex> matches.
+DIGEST_RE = re.compile(r"(?i)\b(?:sha256:)?[0-9a-f]{40}(?:[0-9a-f]{24})?\b")
+
+
+def alnum(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "", text or "")
+
+
+def mask_digests(text: str) -> str:
+    return DIGEST_RE.sub("<digest>", text or "")
+
+
+def token_looks_like_secret(text: str) -> bool:
+    """True if any whitespace-separated token is 24+ alnum with 6+ letters and 6+ digits."""
+    for token in mask_digests(text or "").split():
+        compact = alnum(token)
+        if len(compact) < 24:
+            continue
+        letters = sum(ch.isalpha() for ch in compact)
+        digits = sum(ch.isdigit() for ch in compact)
+        if letters >= 6 and digits >= 6:
+            return True
+    return False
+
+
+def looks_like_secret(text: str) -> bool:
+    return bool(KEYISH_PREFIX.search(text or "")) or token_looks_like_secret(text or "")
+
+
+def result_looks_like_secret(result: dict) -> bool:
+    fields = _security_fields(result)
+    if any(looks_like_secret(f) for f in fields):
+        return True
+    messages, files = [], []
+    for item in result.get("findings") or []:
+        if isinstance(item, dict):
+            messages.append(str(item.get("message") or ""))
+            files.append(str(item.get("file") or ""))
+    # Joined-group check is only for key-like prefixes. Concatenate
+    # message/file/stance groups so a prefix split across findings is
+    # still visible. Mixed field types are joined with a newline so
+    # "low" + "sk-..." does not become "lowsk-..." and defeat the
+    # lookbehind.
+    if KEYISH_PREFIX.search("\n".join(fields)):
+        return True
+    for group in (messages, files, [str(result.get("stance") or "")]):
+        if KEYISH_PREFIX.search("".join(group)) or KEYISH_PREFIX.search("\n".join(group)):
+            return True
+    return False
+
+
+def redact_approval_phrases(text: str) -> str:
+    return APPROVAL_PHRASE.sub("[redacted]", text)
+
+
+def _security_fields(result: dict) -> list[str]:
+    fields = [str(result.get("severity") or ""), str(result.get("stance") or "")]
+    for item in result.get("findings") or []:
+        if not isinstance(item, dict):
+            continue
+        fields.extend([
+            str(item.get("file") or ""),
+            str(item.get("severity") or ""),
+            str(item.get("message") or ""),
+        ])
+    return fields
+
+
+def sanitize_security(result: dict) -> dict | None:
+    """Schema-check reviewer output. Nothing here is trusted or used to approve."""
+    # Prefixes are checked per field (joining without a separator would
+    # glue "low" + "sk-..." into "lowsk-..." and defeat the lookbehind).
+    # Digit-heavy and split-key checks run on all fields joined, after
+    # non-alphanumerics are stripped.
+    if result_looks_like_secret(result):
+        return None
+    sev = str(result.get("severity") or "").strip().lower()
+    if sev not in ("info", "low", "medium", "high", "critical"):
+        return None
+    findings_in = result.get("findings") or []
+    if not isinstance(findings_in, list):
+        return None
+    findings = []
+    for item in findings_in[:8]:
+        if not isinstance(item, dict):
+            continue
+        line = item.get("line") if isinstance(item.get("line"), int) else 0
+        findings.append({
+            "file": clean(item.get("file") or "", 120),
+            "line": line if 0 <= line <= 1_000_000 else 0,
+            "severity": clean(item.get("severity") or sev, 20),
+            "message": inert(clean(CONTROL.sub("", redact_approval_phrases(str(item.get("message") or ""))), 160)),
+        })
+    stance = inert(clean(CONTROL.sub("", redact_approval_phrases(str(result.get("stance") or ""))), 160))
+    cleaned = {"severity": sev, "stance": stance, "findings": findings}
+    if result_looks_like_secret(cleaned):
+        return None
+    return cleaned
+
+
+def fence(text: str) -> str:
+    """Wrap text in a fence longer than any backtick run inside it."""
+    longest = max((len(m.group()) for m in re.finditer(r"`+", text)), default=0)
+    ticks = "`" * max(3, longest + 1)
+    return f"{ticks}\n{text}\n{ticks}"
+
+
+def format_security(result: dict) -> str:
+    # Cap the findings body before fencing so the closing fence is never
+    # sliced off by the 1500-character limit.
+    lines = [result["severity"]]
+    if result.get("stance"):
+        lines.append(result["stance"])
+    header = "\n".join(lines)
+    body = [f"- {f['severity']}: {f['file']}" + (f":{f['line']}" if f.get("line") else "") +
+            (f" {f['message']}" if f.get("message") else "")
+            for f in result.get("findings") or []]
+    if not body:
+        return header[:1500] if header else "review failed"
+    inner = "\n".join(body)
+
+    def packaged(text: str) -> str:
+        return header + "\n" + fence(text)
+
+    while inner and len(packaged(inner)) > 1500:
+        inner = inner[:max(0, len(inner) - 32)].rstrip()
+    if not inner:
+        return header[:1500]
+    text = packaged(inner)
+    return text if len(text) <= 1500 else header[:1500]
+
+
+def fetch_security_review(level: int, number: int, sha: str, diff: str, files: list[str],
+                          reasons: list[str]) -> str:
+    """Ask the reviewer for a result, or return a status line. Never raises into approval."""
     if level == LOW:
         return "not run (low)"
-    return "pending (Phase 2; reviewer not deployed)"
+    if reviewer_mode() == "off":
+        return "not run (off)"
+    url = reviewer_url()
+    if not url:
+        return "unavailable"
+    dh = review_diff_hash(diff)
+    try:
+        code, body = _reviewer_http("GET", f"{url}/result?sha={sha}&diff_hash={dh}")
+    except ReviewerDown:
+        return "unavailable"
+    if code == 200 and body.get("status") == "ok":
+        cleaned = sanitize_security(body)
+        return format_security(cleaned) if cleaned else "review failed"
+    if code == 200 and body.get("status") == "pending":
+        return "pending"
+    if code == 200 and body.get("status") == "failed":
+        return "review failed"
+    if code not in (404, 200):
+        return "unavailable"
+    payload = {
+        "number": number,
+        "sha": sha,
+        "diff": diff[:800_000],
+        "files": files[:200],
+        "rating": LEVELS[level],
+        "reasons": reasons[:30],
+        "diff_hash": dh,
+    }
+    try:
+        post_code, post = _reviewer_http("POST", f"{url}/review", payload)
+    except ReviewerDown:
+        return "unavailable"
+    if post_code in (202, 200) or post.get("status") in ("pending", "ok"):
+        return "pending"
+    if post_code >= 500 or post.get("status") in ("no_key", "off"):
+        return "unavailable"
+    return "review failed"
+
+
+def security_review_line(level: int, review: str | None = None) -> str:
+    if review is not None:
+        return review
+    return "not run (low)" if level == LOW else "unavailable"
 
 
 def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], commits: list[dict], run_id: str,
-           problems: list[str] | None = None, renovate: bool = True) -> str:
+           problems: list[str] | None = None, renovate: bool = True, security: str | None = None) -> str:
     checks = ", ".join(
         f"`{clean(s.get('context', ''), 120)}` {clean(s.get('status'), 20)}"
         for s in statuses if fnmatch.fnmatchcase(s.get("context", ""), REQUIRED_CHECKS)
@@ -761,8 +997,8 @@ def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], com
         "",
         f"**Approvable**: {approvable_line(problems or [], renovate, rating.level)}",
         "",
-        "**Security review**",
-        security_review_line(rating.level),
+        "**" + SECURITY_HEADING + "**",
+        security_review_line(rating.level, security),
         "",
         f"**To complete the update**: {completion(files, [d for d, _, _ in rating.deps])}",
         "",
@@ -918,7 +1154,9 @@ def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run:
     rating = rate(deps, files, labels, pins, diff, require_table=renovate)
     if pin_problems:
         rating.raise_to(MEDIUM, "could not load versions.yaml at the merge base")
-    body = render(head_sha, rating, files, statuses, commits, run_id, problems, renovate)
+    # Reviewer output is untrusted and is never passed to maybe_approve.
+    security = fetch_security_review(rating.level, n, head_sha, diff, files, rating.reasons)
+    body = render(head_sha, rating, files, statuses, commits, run_id, problems, renovate, security)
     print(f"#{n} {LEVELS[rating.level].upper()} gate: {'pass' if not problems else 'blocked: ' + '; '.join(problems)}")
     if mode == "approve":
         check_approver(api, pr, commits)

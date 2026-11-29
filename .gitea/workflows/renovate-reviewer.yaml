@@ -1,0 +1,113 @@
+# Builds images/renovate-reviewer and pushes it to Harbor.
+# Rebuilds on Dockerfile changes and weekly for base-image and OS patches.
+#
+# Requires the same Harbor robot account as ai-base.yaml (repository or org
+# Actions secrets HARBOR_USERNAME and HARBOR_PASSWORD).
+---
+name: renovate-reviewer
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - images/renovate-reviewer/**
+      - .gitea/workflows/renovate-reviewer.yaml
+  schedule:
+    - cron: "40 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: harbor.clt.milco.casa
+  IMAGE: harbor.clt.milco.casa/homelab/renovate-reviewer
+  CONTEXT: images/renovate-reviewer
+  SKOPEO: quay.io/skopeo/stable:v1.22
+  MAX_AGE_SECONDS: "601200"
+
+jobs:
+  build:
+    # Guard workflow_dispatch and any other event so this job only runs on master.
+    if: github.ref == 'refs/heads/master'
+    # Docker socket and Harbor credentials (argo-apps/apps/gitea/actions-build-values.yaml).
+    # Image-build workflows only, never on pull_request (scripts/check-runner-labels.py).
+    runs-on: docker-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve base image
+        id: base
+        run: |
+          raw=$(sed -n 's/^ARG BASE_IMAGE=//p' "$CONTEXT/Dockerfile")
+          if [ -z "$raw" ]; then
+            echo "no ARG BASE_IMAGE default in $CONTEXT/Dockerfile" >&2
+            exit 1
+          fi
+          name=${raw%@sha256:*}
+          if [ "$raw" != "$name" ]; then
+            digest="sha256:${raw##*@sha256:}"
+          else
+            digest=$(docker run --rm "$SKOPEO" inspect --no-tags "docker://$name" | jq -r .Digest)
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "base image: $name@$digest"
+
+      - name: Check whether a rebuild is due
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_DIGEST: ${{ steps.base.outputs.digest }}
+        run: |
+          rebuild() { echo "rebuilding: $1"; echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; }
+
+          [ "$EVENT" = schedule ] || rebuild "triggered by $EVENT"
+
+          current=$(docker run --rm "$SKOPEO" inspect --no-tags "docker://$IMAGE:latest") \
+            || rebuild "$IMAGE:latest not found"
+
+          built_from=$(echo "$current" | jq -r '.Labels["org.opencontainers.image.base.digest"] // ""')
+          [ "$built_from" = "$BASE_DIGEST" ] || rebuild "base image changed (${built_from:-unknown} -> $BASE_DIGEST)"
+
+          age=$(( $(date +%s) - $(date -d "$(echo "$current" | jq -r .Created)" +%s) ))
+          [ "$age" -lt "$MAX_AGE_SECONDS" ] || rebuild "last build is $((age / 3600))h old"
+
+          echo "up to date, skipping build"
+          echo "build=false" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Harbor
+        if: steps.check.outputs.build == 'true'
+        env:
+          HARBOR_USERNAME: ${{ secrets.HARBOR_USERNAME }}
+          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+        run: echo "$HARBOR_PASSWORD" | docker login "$REGISTRY" -u "$HARBOR_USERNAME" --password-stdin
+
+      - name: Build and push
+        if: steps.check.outputs.build == 'true'
+        env:
+          BASE_NAME: ${{ steps.base.outputs.name }}
+          BASE_DIGEST: ${{ steps.base.outputs.digest }}
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+          REVISION: ${{ github.sha }}
+        run: |
+          date_tag=$(date -u +%Y%m%d)
+          sha_tag="sha-${REVISION::12}"
+          docker build \
+            --pull \
+            --provenance=false \
+            --build-arg "BASE_IMAGE=$BASE_NAME@$BASE_DIGEST" \
+            --label "org.opencontainers.image.base.name=$BASE_NAME" \
+            --label "org.opencontainers.image.base.digest=$BASE_DIGEST" \
+            --label "org.opencontainers.image.source=$SOURCE_URL" \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            --tag "$IMAGE:latest" \
+            --tag "$IMAGE:$date_tag" \
+            --tag "$IMAGE:$sha_tag" \
+            "$CONTEXT"
+          docker push "$IMAGE:latest"
+          docker push "$IMAGE:$date_tag"
+          docker push "$IMAGE:$sha_tag"

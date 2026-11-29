@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fail if a workflow here targets a runner that hands jobs a Docker socket.
 
-docker-build is for ai-base.yaml only, and ai-base.yaml must not run on pull
+docker-build is for image-build workflows (ai-base.yaml and
+renovate-reviewer.yaml) only, and those workflows must not run on pull
 requests. docker is for app repos, never this one. Labels aren't access
 control: this catches mistakes, not a PR that edits both files.
 """
@@ -13,7 +14,7 @@ from pathlib import Path
 import yaml
 
 BUILD_LABEL = "docker-build"
-BUILD_WORKFLOW = "ai-base.yaml"
+BUILD_WORKFLOWS = frozenset({"ai-base.yaml", "renovate-reviewer.yaml"})
 APP_LABEL = "docker"
 PR_EVENTS = {"pull_request", "pull_request_target"}
 
@@ -47,8 +48,9 @@ def check(path: Path) -> list[str]:
         if APP_LABEL in used:
             problems.append(f"{where} uses runs-on: {APP_LABEL}, which is for app repos only")
         if BUILD_LABEL in used:
-            if path.name != BUILD_WORKFLOW:
-                problems.append(f"{where} uses runs-on: {BUILD_LABEL}, which is for {BUILD_WORKFLOW} only")
+            if path.name not in BUILD_WORKFLOWS:
+                allowed = ", ".join(sorted(BUILD_WORKFLOWS))
+                problems.append(f"{where} uses runs-on: {BUILD_LABEL}, which is for {allowed} only")
             elif events(on) & PR_EVENTS:
                 problems.append(f"{where} uses runs-on: {BUILD_LABEL} in a workflow that runs on pull requests")
     return problems

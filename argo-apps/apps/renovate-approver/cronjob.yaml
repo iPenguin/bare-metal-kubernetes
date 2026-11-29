@@ -51,9 +51,17 @@ spec:
                   value: /tmp
                 - name: REVIEW_MODE
                   value: approve
-                # Must match spec.jobTemplate.spec.activeDeadlineSeconds.
+                # 30s less than activeDeadlineSeconds so comments can finish
+                # after approvals stop, before the kube deadline.
                 - name: APPROVE_BUDGET_SECONDS
-                  value: "180"
+                  value: "150"
+                - name: REVIEWER_URL
+                  value: http://renovate-reviewer:8080
+                - name: REVIEWER_MODE
+                  valueFrom:
+                    configMapKeyRef:
+                      name: renovate-reviewer-config
+                      key: REVIEWER_MODE
                 - name: GITHUB_SERVER_URL
                   value: https://git.clt.milco.casa
                 - name: GITHUB_REPOSITORY

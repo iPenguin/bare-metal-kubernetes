@@ -5,9 +5,16 @@ namespace: renovate-approver
 resources:
   - serviceaccount.yaml
   - external-secret.yaml
+  - external-secret-cursor.yaml
+  - configmap-reviewer.yaml
   - network-policy.yaml
   - cronjob.yaml
+  - deployment.yaml
+  - service.yaml
 configMapGenerator:
   - name: renovate-review-script
     files:
       - renovate_review.py
+  - name: renovate-reviewer-script
+    files:
+      - renovate_reviewer.py
