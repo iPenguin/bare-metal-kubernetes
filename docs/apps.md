@@ -191,38 +191,54 @@ push to GitHub.
 
 ### Renovate review
 
-`.gitea/workflows/renovate-review.yaml` runs `scripts/renovate_review.py`
-from `master` after each successful `pr-checks` run on a Renovate PR
-(`workflow_run`), daily at 9:00 ET, and by hand (optional PR number). Gitea
-leaves `head_branch` empty for PR runs, so the `if:` matches
-`pull_requests[0].head.ref` and the script finds the PR by `head_sha`. It
-clones `master` into a digest-pinned `python` image (no setup-python, so
-nothing from the runner's shared tool cache) and reads PRs only through the
-API.
+The approver CronJob `argo-apps/apps/renovate-approver` is the single
+commenter. Every 15 minutes it runs `scripts/renovate_review.py --mode approve`
+from a ConfigMap, in a digest-pinned `python` image, with the `svc_approver`
+token from OpenBao `kv/apps/renovate-approver/gitea-token`, key `token`, as
+`GITEA_TOKEN_BOT`. It sweeps every open PR and posts or updates one sticky
+comment (`<!-- grokbot-review sha=... -->`) even when the approve gate fails
+(red CI, bot-touched, or not a Renovate PR). Unchanged comments are left
+alone. The comment states that it is the current review and that older
+`svc_grokbot` review comments are superseded; those older comments are not
+deleted. Quoted text can't @mention or link. The comment shows the
+deterministic rating, CI statuses, commit authors, `Approvable: yes` or
+`no: <reasons>`, and a **Security review** section reserved for Phase 2
+(`not run (low)` or `pending (Phase 2; reviewer not deployed)`).
+The CronJob processes Renovate PRs first. Approval is skipped (the comment
+is still posted) when fewer than 30 seconds remain in the job budget
+(`APPROVE_BUDGET_SECONDS`, which must match `activeDeadlineSeconds`,
+default 180). A failure on one PR is logged and the sweep continues.
 
-- Gate: open, non-draft PR by `svc_renovate` from a `renovate/*` branch of
-  this repo, every commit authored, committed and signed by `svc_renovate`,
-  and every `pr-checks / *` job has a successful `(pull_request)` status on
-  that head SHA. Skipped `(push)` statuses from Renovate branch pushes are
-  ignored; any other status must be success. Each of those statuses must
-  link to a successful job of the newest `pr-checks.yaml@refs/pull/N/head`
-  run on that SHA, started by `svc_renovate`, and every job of that run needs
-  a status (a status posted through the API doesn't count). Files, commits
-  and diffs are read for that SHA. Label `bot/skip` skips a PR.
+The Gitea team is Approvers, with access only on `bare-metal-kubernetes`;
+`svc_approver` is its only member and it is on master's approvals whitelist
+with Owners. The token has `write:issue`; the team has write on pulls and
+issues, which is enough to comment on any PR in this repo.
+
+- Gate (approval only; commenting does not require it): open, non-draft PR
+  by `svc_renovate` from a `renovate/*` branch of this repo, every commit
+  authored, committed and signed by `svc_renovate`, and every
+  `pr-checks / *` job has a successful `(pull_request)` status on that head
+  SHA. Skipped `(push)` statuses from Renovate branch pushes are ignored;
+  any other status must be success. Each of those statuses must link to a
+  successful job of the newest `pr-checks.yaml@refs/pull/N/head` run on that
+  SHA, started by `svc_renovate`, and every job of that run needs a status
+  (a status posted through the API doesn't count). Files, commits and diffs
+  are read for that SHA. Label `bot/skip` skips approval. Non-Renovate PRs
+  are rated on paths and the diff, and marked `not a Renovate PR; never auto-approved`.
 - Rating: decided from each commit's diff. The highest match wins, and
-  anything not known to be low is at least medium. Every changed line must
-  differ only in versions or digests, and the diff's version changes must
-  match the PR body's update table exactly; otherwise medium. The diff's
-  versions set the update type; the body can only raise it. Low is a patch or
-  digest of an Argo CD app image or chart, or of a Dockerfile `FROM` /
-  `ARG NAME=` image pin under `images/`, outside the critical set (traefik,
-  argo-cd, openbao, external-secrets, cert-manager, keycloak, lldap,
-  kube-vip, matched in names, images and paths). A key must be on the
-  allowlist (tag, version, targetRevision, image, appVersion, ref, FROM,
-  ARG); `min_tls_version` and other `*_version` keys are not. Medium: minor bumps,
-  critical-set patches, `versions.yaml` pins, Python packages and Ansible
-  collections, the Actions runner, secret/RBAC/policy/ingress files, RBAC,
-  CRD, ServiceAccount or NetworkPolicy content in the diff.
+  anything not known to be low is at least medium. On Renovate PRs every
+  changed line must differ only in versions or digests, and the diff's
+  version changes must match the PR body's update table exactly; otherwise
+  medium. The diff's versions set the update type; the body can only raise
+  it. Low is a patch or digest of an Argo CD app image or chart, or of a
+  Dockerfile `FROM` / `ARG NAME=` image pin under `images/`, outside the
+  critical set (traefik, argo-cd, openbao, external-secrets, cert-manager,
+  keycloak, lldap, kube-vip, matched in names, images and paths). A key must
+  be on the allowlist (tag, version, targetRevision, image, appVersion, ref,
+  FROM, ARG); `min_tls_version` and other `*_version` keys are not. Medium:
+  minor bumps, critical-set patches, `versions.yaml` pins, Python packages
+  and Ansible collections, the Actions runner, secret/RBAC/policy/ingress
+  files, RBAC, CRD, ServiceAccount or NetworkPolicy content in the diff.
   High: major bumps, minor bumps of Kubernetes, CRI-O, Ceph, Rook and Cilium,
   any non-version change in `argo-apps/appsets/`, any change in
   `argo-apps/bootstrap/`, `.gitea/`, `scripts/`, `renovate.json`,
@@ -232,36 +248,24 @@ API.
   templates/, hosts/, remaining roles/) stay medium until added to the high
   list, which must happen if medium becomes approvable. A `risk-floor/<level>`
   label can raise the rating; nothing lowers it.
-- Output: one comment per PR, marked `<!-- grokbot-review sha=... -->`, edited
-  in place when the rating changes. Quoted text can't @mention or link.
-- Setup: repo Actions secret `SVC_GROKBOT_TOKEN`, an `svc_grokbot` token with
-  `read:repository` and `write:issue`, and repo Actions variable
-  `REVIEW_MODE=comment`.
-- Kill switch: set `REVIEW_MODE` to `off` or delete it. `REVIEW_MODE=approve`
-  or `fix` without a flag still does nothing.
-- Approve: `python3 scripts/renovate_review.py --mode approve` with the
-  `svc_approver` token in `GITEA_TOKEN_BOT` (not `SVC_GROKBOT_TOKEN`, and
-  not from the comment workflow). It posts or updates the sticky comment,
-  then an APPROVED review pinned to the current head SHA, only when the
-  rating is low, the gate passed, and the token user is `svc_approver` and
-  is not the PR author or a commit author or committer. It re-reads the
-  head before and after the review; if the head moved or the review is
-  stale it tries to dismiss the review and exits non-zero. A read-only
-  `svc_approver` token gets 403 on dismiss, so `ignore_stale_approvals`
-  on master is the guard. It skips if this token already approved that
-  SHA, and never merges or approves medium or high. `REVIEW_MODE=off`
-  still stops it. Pins are read from `versions.yaml` at the PR merge
-  base; an empty or failed fetch fails closed in comment and approve
-  mode.
-- Approver CronJob: `argo-apps/apps/renovate-approver`. Every 15 minutes
-  it runs `scripts/renovate_review.py --mode approve` from a ConfigMap
-  in a digest-pinned `python` image, with the `svc_approver` token from
-  OpenBao `kv/apps/renovate-approver/gitea-token`, key `token`, as
-  `GITEA_TOKEN_BOT`. The Gitea team is Approvers, with access only on
-  `bare-metal-kubernetes`; `svc_approver` is its only member and it is
-  on master's approvals whitelist with Owners. To stop the job, set
-  `suspend: true` in git (not with kubectl).
-- Local dry run (prints the comments or would-be approvals, posts nothing):
+- Approve: only when the rating is low, the gate passed, and the token user
+  is `svc_approver` and is not the PR author or a commit author or
+  committer. It posts or updates the sticky comment first, then an APPROVED
+  review pinned to the current head SHA. It re-reads the head before and
+  after the review; if the head moved or the review is stale it tries to
+  dismiss the review and exits non-zero. A read-only `svc_approver` token
+  gets 403 on dismiss, so `ignore_stale_approvals` on master is the guard.
+  It skips if this token already approved that SHA, and never merges or
+  approves medium or high. Pins are read from `versions.yaml` at the PR
+  merge base; an empty or failed fetch is a gate failure (still commented,
+  never approved).
+- Kill switch: set `suspend: true` on the CronJob in git (not with kubectl),
+  or set the CronJob's `REVIEW_MODE` env to `off`. The Actions comment
+  workflow (`.gitea/workflows/renovate-review.yaml`) is retired. After this
+  change is live, delete the unused repo Actions secret `SVC_GROKBOT_TOKEN`
+  (if nothing else uses it) and the unused repo Actions variable
+  `REVIEW_MODE`. Do not record secret values in git.
+- Local dry run (prints the would-be comments, posts nothing):
   `python3 scripts/renovate_review.py --dry-run --token-file <read-only token file>`.
   Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 

@@ -1,39 +1,46 @@
 #!/usr/bin/env python3
-"""Rate Renovate PRs and post one sticky comment with the rating.
+"""Rate PRs and post one sticky comment with the rating and gate result.
 
-Runs from master (renovate-review.yaml, workflow_run on pr-checks). It
-doesn't check out or run PR code: PR data comes from the Gitea API, plus
-hosts/group_vars/all/versions.yaml from the master clone. PR titles, bodies
+The approver CronJob (argo-apps/apps/renovate-approver) is the single
+commenter. It sweeps every open PR and posts or updates a sticky comment
+even when the approve gate fails (red CI, bot-touched, non-Renovate). It
+does not check out or run PR code: PR data comes from the Gitea API, plus
+hosts/group_vars/all/versions.yaml at the merge base. PR titles, bodies
 and branch names are data only.
 
-This script is the real gate, not the workflow's `if:`. A PR is reviewed only
-if it is open, not a draft, opened by svc_renovate from a renovate/* branch
-of this repo, every commit is authored, committed and signed by svc_renovate,
-every `pr-checks / *` job has a successful `(pull_request)` status on its
-head SHA (skipped `(push)` statuses are ignored; anything else must be
-success), and each of those statuses points at a successful job of the
-newest `pr-checks.yaml@refs/pull/N/head` Actions run on that SHA, which must
-have succeeded and been started by svc_renovate (L2). Files, commits and diffs are read for that head SHA, not
-the PR's current head.
+Approval is separate from commenting and stays strict: an APPROVED review
+is posted only for a low-rated, non-draft, open PR by svc_renovate from a
+renovate/* branch of this repo, every commit authored, committed and signed
+by svc_renovate, every `pr-checks / *` job with a successful
+`(pull_request)` status on the head SHA (skipped `(push)` statuses are
+ignored; anything else must be success), each of those statuses pointing at
+a successful job of the newest `pr-checks.yaml@refs/pull/N/head` Actions
+run on that SHA, started by svc_renovate (L2). Files, commits and diffs are
+read for that head SHA. Non-Renovate PRs are rated on paths and the diff,
+and are never auto-approved.
 
-The rating is the deterministic floor from the risk rubric: the highest match
-wins, and anything not known to be low is at least medium. It is decided from
-the commit diffs (M3): every changed line must differ only in versions or
-digests, and the PR body's update table must match the diff exactly. The body
-only names dependencies and can only raise the rating.
-
-REVIEW_MODE (repo Actions variable) is the kill switch:
-  off (default)  do nothing
-  comment        post or update the sticky comment
-  approve, fix   as the env var alone, not enabled; log and exit 0
+The rating is the deterministic floor from the risk rubric: the highest
+match wins, and anything not known to be low is at least medium. For
+Renovate PRs it is decided from the commit diffs (M3): every changed line
+must differ only in versions or digests, and the PR body's update table
+must match the diff exactly. The body only names dependencies and can only
+raise the rating.
 
 Approve is only on with `--mode approve`, and only when the token user is
 `svc_approver` and is not the PR author or a commit author or committer.
-It posts or updates the sticky comment, then an APPROVED review on a low
-PR whose gate passed, pinned to the current head SHA. If the head moves
-or the review is stale after the post, it tries to dismiss and exits
-non-zero. It never merges, and never approves medium or high.
-REVIEW_MODE=off still stops it.
+The comment is posted first, then an APPROVED review on a low PR whose
+gate passed, pinned to the current head SHA. If the head moves or the
+review is stale after the post, it tries to dismiss and exits non-zero.
+It never merges, and never approves medium or high.
+
+REVIEW_MODE (CronJob env) is the kill switch:
+  off (default)  do nothing
+  comment        post or update the sticky comment
+  approve        allowed only with `--mode approve` (the CronJob sets both)
+  fix            as the env var alone, not enabled; log and exit 0
+
+REVIEW_MODE=off still stops it. `--dry-run` prints the would-be comments
+(and approvals, with `--mode approve`) and posts nothing.
 
 Stdlib only.
 """
@@ -45,6 +52,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -54,6 +62,9 @@ from pathlib import Path
 RENOVATE_LOGIN = "svc_renovate"
 BOT_LOGIN = "svc_grokbot"
 APPROVER_LOGIN = "svc_approver"
+# Job budget, matching CronJob activeDeadlineSeconds unless overridden.
+DEFAULT_BUDGET_SECONDS = 180
+APPROVE_RESERVE_SECONDS = 30
 BRANCH_PREFIX = "renovate/"
 REQUIRED_CHECKS = "pr-checks / *"
 PR_EVENT, PUSH_EVENT = "pull_request)", "push)"
@@ -427,7 +438,37 @@ def rate_dep(dep: Dep, kind: str, pins: set[str]) -> tuple[int, str]:
     return MEDIUM, "not an Argo CD app image/chart or allowlisted pin"
 
 
-def rate(deps: list[Dep], files: list[str], labels: list[str], pins: set[str], diff: str) -> Rating:
+def is_renovate_pr(pr: dict) -> bool:
+    """Opened by svc_renovate from a renovate/* branch."""
+    return (
+        (pr.get("user") or {}).get("login") == RENOVATE_LOGIN
+        and str((pr.get("head") or {}).get("ref", "")).startswith(BRANCH_PREFIX)
+    )
+
+
+def order_prs(prs: list[dict]) -> list[dict]:
+    """Renovate PRs first so a tight job budget is spent on the ones we can approve."""
+    reno = [p for p in prs if is_renovate_pr(p)]
+    other = [p for p in prs if not is_renovate_pr(p)]
+    return reno + other
+
+
+def budget_seconds() -> int:
+    raw = (os.environ.get("APPROVE_BUDGET_SECONDS") or str(DEFAULT_BUDGET_SECONDS)).strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        value = DEFAULT_BUDGET_SECONDS
+    return max(value, 0)
+
+
+def approve_time_left(deadline: float) -> bool:
+    """True when at least APPROVE_RESERVE_SECONDS remain before the job deadline."""
+    return (deadline - time.monotonic()) >= APPROVE_RESERVE_SECONDS
+
+
+def rate(deps: list[Dep], files: list[str], labels: list[str], pins: set[str], diff: str,
+         require_table: bool = True) -> Rating:
     r = Rating()
     changes, diff_paths = parse_diff(diff)
     files = sorted(set(files) | diff_paths)
@@ -449,7 +490,7 @@ def rate(deps: list[Dep], files: list[str], labels: list[str], pins: set[str], d
             r.raise_to(MEDIUM, f"file outside the usual Renovate targets ({shown})")
     if not files:
         r.raise_to(MEDIUM, "no changed files listed")
-    if not deps:
+    if not deps and require_table:
         r.raise_to(MEDIUM, "could not read the update table")
     kind = file_kind(files)
     for dep in deps:
@@ -543,7 +584,7 @@ def commit_problems(commits: list[dict], head_sha: str) -> list[str]:
 
 def gate(pr: dict, statuses: list[dict], commits: list[dict], repo: str, sha: str | None,
          run: dict | None, jobs: list[dict], total_commits: int | None = None) -> list[str]:
-    """Reasons this PR must not be reviewed; empty means it passes."""
+    """Reasons this PR must not be approved; empty means the gate passes."""
     problems = []
     head = pr.get("head") or {}
     base = pr.get("base") or {}
@@ -659,7 +700,39 @@ def completion(files: list[str], deps: list[Dep]) -> str:
     return "; ".join(steps) or "nothing after merge"
 
 
-def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], commits: list[dict], run_id: str) -> str:
+def commit_lines(commits: list[dict]) -> list[str]:
+    lines = []
+    for c in commits:
+        sha = clean(c.get("sha", ""), 8)
+        author = clean((c.get("author") or {}).get("login") or "unknown", 40)
+        committer = clean((c.get("committer") or {}).get("login") or "unknown", 40)
+        line = f"- `{sha}` author=`{author}`"
+        if committer != author:
+            line += f" committer=`{committer}`"
+        lines.append(line)
+    return lines or ["- (no commits)"]
+
+
+def approvable_line(problems: list[str], renovate: bool, level: int) -> str:
+    reasons = list(problems)
+    if not renovate and "not a Renovate PR; never auto-approved" not in reasons:
+        reasons.append("not a Renovate PR; never auto-approved")
+    if level != LOW:
+        reasons.append(f"rating is {LEVELS[level]}")
+    if reasons:
+        return "no: " + "; ".join(reasons)
+    return "yes"
+
+
+def security_review_line(level: int) -> str:
+    """Placeholder for Phase 2. The reviewer is not deployed yet."""
+    if level == LOW:
+        return "not run (low)"
+    return "pending (Phase 2; reviewer not deployed)"
+
+
+def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], commits: list[dict], run_id: str,
+           problems: list[str] | None = None, renovate: bool = True) -> str:
     checks = ", ".join(
         f"`{clean(s.get('context', ''), 120)}` {clean(s.get('status'), 20)}"
         for s in statuses if fnmatch.fnmatchcase(s.get("context", ""), REQUIRED_CHECKS)
@@ -678,13 +751,23 @@ def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], com
         change = f" `{dep.old}` → `{dep.new}`" if dep.old or dep.new else ""
         lines.append(f"- `{dep.name}`{change} ({dep.update}): {LEVELS[dep_level]}, {why}")
     if not rating.deps:
-        lines.append("- could not read the update table")
+        lines.append("- no update table" if not renovate else "- could not read the update table")
     if rating.reasons:
         lines += ["", "**Floor reasons**"] + [f"- {x}" for x in rating.reasons]
     lines += [
         "",
-        "**To merge**: BrianM approves (dry run: the bot does not approve)",
+        "**Commits**",
+        *commit_lines(commits),
+        "",
+        f"**Approvable**: {approvable_line(problems or [], renovate, rating.level)}",
+        "",
+        "**Security review**",
+        security_review_line(rating.level),
+        "",
         f"**To complete the update**: {completion(files, [d for d, _, _ in rating.deps])}",
+        "",
+        "This is the current review. Older review comments from "
+        f"{BOT_LOGIN} are superseded and can be ignored.",
     ]
     return marker + "\n" + inert("\n".join(lines)) + "\n"
 
@@ -797,14 +880,20 @@ def pins_at_base(api: Gitea, base_sha: str, number: int) -> set[str]:
     return pins
 
 
-def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run: bool, run_id: str) -> None:
+def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run: bool, run_id: str,
+           deadline: float | None = None) -> None:
     n = int(pr["number"])
     head_sha = str(pr["head"]["sha"])
     base_sha = str(pr.get("merge_base") or "")
     if not SHA_RE.fullmatch(head_sha) or not SHA_RE.fullmatch(base_sha):
         print(f"#{n} blocked: head or merge base is not a commit hash")
         return
-    pins = pins_at_base(api, base_sha, n)
+    pin_problems: list[str] = []
+    try:
+        pins = pins_at_base(api, base_sha, n)
+    except ApproveError as exc:
+        pins = set()
+        pin_problems = [str(exc)]
     statuses = (api.call("GET", f"/commits/{head_sha}/status") or {}).get("statuses") or []
     # Pinned to the SHAs read above, so a later push can't change what is rated.
     compare = api.call("GET", f"/compare/{base_sha}...{head_sha}?verification=true&files=true") or {}
@@ -815,33 +904,42 @@ def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run:
     jobs = []
     if run:
         jobs = (api.call("GET", f"/actions/runs/{int(run['id'])}/jobs") or {}).get("jobs") or []
-    problems = gate(pr, statuses, commits, repo, sha, run, jobs, total)
+    problems = gate(pr, statuses, commits, repo, sha, run, jobs, total) + pin_problems
+    renovate = is_renovate_pr(pr)
+    if not renovate and "not a Renovate PR; never auto-approved" not in problems:
+        problems.append("not a Renovate PR; never auto-approved")
     files = changed_files(commits)
     # Each commit's own diff, by its SHA from the pinned compare.
     diff = "\n".join(
         api.text(f"/git/commits/{c['sha']}.diff") for c in commits if SHA_RE.fullmatch(str(c.get("sha", "")))
     )
     labels = [lbl.get("name", "") for lbl in pr.get("labels") or []]
-    rating = rate(parse_deps(pr.get("body") or ""), files, labels, pins, diff)
-    body = render(head_sha, rating, files, statuses, commits, run_id)
+    deps = parse_deps(pr.get("body") or "") if renovate else []
+    rating = rate(deps, files, labels, pins, diff, require_table=renovate)
+    if pin_problems:
+        rating.raise_to(MEDIUM, "could not load versions.yaml at the merge base")
+    body = render(head_sha, rating, files, statuses, commits, run_id, problems, renovate)
     print(f"#{n} {LEVELS[rating.level].upper()} gate: {'pass' if not problems else 'blocked: ' + '; '.join(problems)}")
     if mode == "approve":
         check_approver(api, pr, commits)
+    skip_approve = (
+        mode == "approve"
+        and deadline is not None
+        and not approve_time_left(deadline)
+    )
+    if skip_approve:
+        print(f"#{n} skipped approve: less than {APPROVE_RESERVE_SECONDS}s left in the job budget")
     if dry_run:
         print(body)
-        if mode == "approve":
+        if mode == "approve" and not skip_approve:
             maybe_approve(api, n, head_sha, rating, problems, True, pr, commits)
         return
-    if mode == "approve":
-        # Comment first, then approve. The commenter is svc_approver, not
-        # the Actions comment job (svc_grokbot / SVC_GROKBOT_TOKEN).
-        if not problems:
-            post_sticky(api, n, body, APPROVER_LOGIN)
+    # Comment on every PR, then approve only if the gate, rating and budget allow it.
+    login = APPROVER_LOGIN if mode == "approve" else api.whoami()
+    post_sticky(api, n, body, login)
+    if mode == "approve" and not skip_approve:
         maybe_approve(api, n, head_sha, rating, problems, False, pr, commits)
-        return
-    if problems or mode != "comment":
-        return
-    post_sticky(api, n, body, BOT_LOGIN)
+
 
 
 def post_sticky(api: Gitea, number: int, body: str, login: str) -> None:
@@ -944,7 +1042,7 @@ def confirm_approval(api: Gitea, number: int, head_sha: str, review_id: int) -> 
 
 
 def targets(api: Gitea, pr_arg: str, sha_arg: str, event: dict) -> tuple[list[dict], str | None]:
-    """PRs to look at, and the SHA they must still have (None for sweeps)."""
+    """PRs to look at, and the SHA they must still have (None for sweeps of every open PR)."""
     pr_number = pr_arg or str((event.get("inputs") or {}).get("pr") or "").strip()
     if pr_number:
         if not pr_number.isdigit():
@@ -956,11 +1054,11 @@ def targets(api: Gitea, pr_arg: str, sha_arg: str, event: dict) -> tuple[list[di
         if not SHA_RE.fullmatch(sha):
             raise SystemExit("head SHA is not a commit hash")
         return [p for p in open_prs if p["head"]["sha"] == sha], sha
-    return [p for p in open_prs if str(p["head"].get("ref", "")).startswith(BRANCH_PREFIX)], None
+    return open_prs, None
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Rate Renovate PRs and comment or approve.")
+    ap = argparse.ArgumentParser(description="Rate PRs and comment or approve.")
     ap.add_argument("--dry-run", action="store_true", help="print the would-be comments or approvals; post nothing")
     ap.add_argument("--pr", default="", help="review one PR number")
     ap.add_argument("--sha", default="", help="review the open PR with this head SHA")
@@ -1004,15 +1102,15 @@ def main(argv: list[str] | None = None) -> int:
     if not prs:
         print("no matching open PR")
         return 0
+    deadline = time.monotonic() + budget_seconds()
     rc = 0
-    for pr in prs:
+    for pr in order_prs(prs):
+        number = clean(str((pr or {}).get("number") or "?"), 20)
         try:
-            review(api, pr, repo, sha, mode, args.dry_run, run_id)
-        except urllib.error.HTTPError as e:
-            print(f"#{pr.get('number')} API error {e.code} {clean(e.reason, 40)}", file=sys.stderr)
-            rc = 1
-        except ApproveError as e:
-            print(str(e), file=sys.stderr)
+            review(api, pr, repo, sha, mode, args.dry_run, run_id, deadline)
+        except Exception as exc:
+            err = clean(f"{type(exc).__name__}: {exc}", 200)
+            print(f"#{number} {err}", file=sys.stderr)
             rc = 1
     return rc
 

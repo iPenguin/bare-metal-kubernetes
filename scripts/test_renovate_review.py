@@ -619,6 +619,12 @@ class Comment(unittest.TestCase):
         self.assertTrue(one.startswith(f"<!-- grokbot-review sha={SHA} run=1 -->"))
         self.assertTrue(rr.same_review(one, two))
         self.assertIn("### Review: LOW", one)
+        self.assertIn("**Approvable**: yes", one)
+        self.assertIn("not run (low)", one)
+        self.assertIn("**Security review**", one)
+        self.assertIn("author=`svc_renovate`", one)
+        self.assertIn("This is the current review.", one)
+        self.assertIn("svc_grokbot are superseded", one)
 
     def test_no_mentions_or_links(self):
         body = table("| [@admin https://evil.example/x www.evil.example a@b.example](https://x) | patch | `1.0.0` → `1.0.1` |")
@@ -731,11 +737,17 @@ class Targets(unittest.TestCase):
         self.assertEqual([p["number"] for p in prs], [1])
         self.assertEqual(sha, SHA)
 
-    def test_sweep_takes_renovate_branches_only(self):
+    def test_sweep_takes_every_open_pr(self):
         mine = pr(number=3, head={"ref": "codebot/x", "sha": BASE, "repo": {"full_name": REPO}})
         prs, sha = rr.targets(self.Api([pr(), mine]), "", "", {})
-        self.assertEqual([p["number"] for p in prs], [1])
+        self.assertEqual([p["number"] for p in prs], [1, 3])
         self.assertIsNone(sha)
+
+    def test_renovate_prs_are_processed_first(self):
+        human = pr(number=3, user={"login": "bmilco"},
+                   head={"ref": "codebot/x", "sha": BASE, "repo": {"full_name": REPO}})
+        self.assertEqual([p["number"] for p in rr.order_prs([human, pr()])], [1, 3])
+        self.assertEqual([p["number"] for p in rr.order_prs([pr(), human])], [1, 3])
 
     def test_bad_sha_refused(self):
         with self.assertRaises(SystemExit):
@@ -858,7 +870,8 @@ class Approve(unittest.TestCase):
 
         return Api()
 
-    def run_review(self, api, mode="approve", dry_run=False, body=None, statuses=None, **pr_over):
+    def run_review(self, api, mode="approve", dry_run=False, body=None, statuses=None,
+                   deadline=None, **pr_over):
         p = pr(body=body or self.BODY, **pr_over)
         if statuses is not None:
             orig = api.call
@@ -869,7 +882,7 @@ class Approve(unittest.TestCase):
                 return orig(method, path, data)
             api.call = call
         with mock.patch("builtins.print") as printed:
-            rr.review(api, p, REPO, SHA, mode, dry_run, "1")
+            rr.review(api, p, REPO, SHA, mode, dry_run, "1", deadline)
         return printed
 
     def posted(self, api):
@@ -913,9 +926,10 @@ class Approve(unittest.TestCase):
     def test_no_approve_when_gate_fails(self):
         api = self.api()
         red = [dict(GREEN[0], status="failure"), GREEN[1]]
-        self.run_review(api, statuses=red)
+        printed = self.run_review(api, statuses=red)
         self.assertFalse(self.posted(api))
-        self.assertFalse(self.comments(api))
+        self.assertTrue(self.comments(api))
+        self.assertTrue(any("not approved" in str(c) for c in printed.call_args_list))
 
     def test_no_approve_when_head_changed(self):
         api = self.api(head="c" * 40)
@@ -1065,11 +1079,10 @@ class Approve(unittest.TestCase):
         ):
             with self.subTest((mode, needle)):
                 api = self.api(**kwargs)
-                with self.assertRaises(rr.ApproveError) as caught:
-                    self.run_review(api, mode=mode)
-                self.assertIn(needle, str(caught.exception))
+                printed = self.run_review(api, mode=mode)
                 self.assertFalse(self.posted(api))
-                self.assertFalse(self.comments(api))
+                self.assertTrue(self.comments(api))
+                self.assertTrue(any(needle in str(c) for c in printed.call_args_list))
 
     def test_truncated_pins_missing_required_fail_closed(self):
         # Cut after the old last required pin (rook-ceph). That prefix used
@@ -1087,14 +1100,162 @@ rook_version: 1.20.10
         for mode in ("approve", "comment"):
             with self.subTest(mode):
                 api = self.api(pins_text=truncated)
-                with self.assertRaises(rr.ApproveError) as caught:
-                    self.run_review(api, mode=mode)
-                msg = str(caught.exception)
+                printed = self.run_review(api, mode=mode)
+                msg = " ".join(str(c) for c in printed.call_args_list)
                 self.assertIn("missing", msg)
                 self.assertIn("bitnami-labs/sealed-secrets", msg)
                 self.assertIn("external-secrets", msg)
                 self.assertFalse(self.posted(api))
-                self.assertFalse(self.comments(api))
+                self.assertTrue(self.comments(api))
+
+
+    def test_comment_on_every_pr_and_no_approve_on_gate_fail(self):
+        # Red CI on a Renovate PR: comment, do not approve.
+        api = self.api()
+        red = [dict(GREEN[0], status="failure"), GREEN[1]]
+        printed = self.run_review(api, statuses=red)
+        self.assertFalse(self.posted(api))
+        comments = self.comments(api)
+        self.assertEqual(len(comments), 1)
+        body = comments[0][2]["body"]
+        self.assertIn("**Approvable**: no:", body)
+        self.assertIn("pr-checks", body)
+        self.assertTrue(any("not approved" in str(c) for c in printed.call_args_list))
+
+        # Non-Renovate / bot-touched PR: comment, never approve, even with green CI.
+        api = self.api()
+        human = pr(
+            body="please merge",
+            user={"login": "bmilco"},
+            head={"ref": "codebot/approver-comment-all", "sha": SHA, "repo": {"full_name": REPO}},
+        )
+        with mock.patch("builtins.print"):
+            rr.review(api, human, REPO, SHA, "approve", False, "1")
+        self.assertFalse(self.posted(api))
+        comments = self.comments(api)
+        self.assertEqual(len(comments), 1)
+        body = comments[0][2]["body"]
+        self.assertIn("not a Renovate PR; never auto-approved", body)
+        self.assertIn("**Approvable**: no:", body)
+        self.assertIn("pending (Phase 2; reviewer not deployed)", body)
+
+    def test_non_renovate_is_rated_on_paths_and_diff(self):
+        # A spoofed low update table must not decide the floor; paths and the
+        # diff still can (scripts/ is high, and this diff is more than a version).
+        body = table("| velero/velero | patch | `v1.18.4` → `v1.18.5` |")
+        files = ["scripts/renovate_review.py"]
+        diff = diff_of(files[0], ("    x = 1", "    x = 2"))
+        r = rr.rate([], files, [], set(), diff, require_table=False)
+        self.assertEqual(rr.LEVELS[r.level], "high")
+        self.assertFalse(r.deps)
+        # And it is not auto-approved.
+        api = self.api()
+        self.run_review(
+            api,
+            body=body,
+            user={"login": "bmilco"},
+            head={"ref": "codebot/x", "sha": SHA, "repo": {"full_name": REPO}},
+        )
+        self.assertFalse(self.posted(api))
+        self.assertTrue(self.comments(api))
+
+    def test_does_not_repost_when_comment_is_unchanged(self):
+        r = rating(self.BODY, ["argo-apps/apps/a/values.yaml"], diff=self.DIFF)
+        body = rr.render(SHA, r, ["argo-apps/apps/a/values.yaml"], GREEN, SIGNED, "1", [], True)
+        api = self.api(comments=[{"id": 3, "user": {"login": "svc_approver"}, "body": body}])
+        printed = self.run_review(api)
+        self.assertFalse(any(c[0] == "POST" and c[1] == "/issues/1/comments" for c in api.calls))
+        self.assertFalse(any(c[0] == "PATCH" and str(c[1]).startswith("/issues/comments/") for c in api.calls))
+        self.assertTrue(any("already current" in str(c) for c in printed.call_args_list))
+        self.assertTrue(self.posted(api))  # approval still happens on a passing low PR
+
+    def test_medium_still_gets_a_comment(self):
+        body = table("| velero/velero | minor | `v1.18.4` → `v1.19.0` |")
+        api = self.api()
+        def text(path):
+            api.calls.append(("TEXT", path, None))
+            return pins_or(path, diff_of("argo-apps/apps/a/values.yaml",
+                           ("    image: velero/velero:v1.18.4", "    image: velero/velero:v1.19.0")))
+        api.text = text
+        self.run_review(api, body=body)
+        self.assertFalse(self.posted(api))
+        self.assertTrue(self.comments(api))
+        comment = self.comments(api)[0][2]["body"]
+        self.assertIn("**Approvable**: no: rating is medium", comment)
+        self.assertIn("pending (Phase 2; reviewer not deployed)", comment)
+
+
+    def test_ignores_another_users_marker_comment(self):
+        foreign = {
+            "id": 99,
+            "user": {"login": "svc_grokbot"},
+            "body": f"{rr.MARKER} sha={SHA} run=old -->\n### Review: LOW\n",
+        }
+        api = self.api(comments=[foreign])
+        self.run_review(api)
+        patches = [c for c in api.calls if c[0] == "PATCH" and str(c[1]).startswith("/issues/comments/")]
+        self.assertFalse(patches)
+        posts = [c for c in api.calls if c[0] == "POST" and c[1] == "/issues/1/comments"]
+        self.assertEqual(len(posts), 1)
+        self.assertIn("This is the current review.", posts[0][2]["body"])
+
+    def test_skips_approve_when_deadline_is_near(self):
+        api = self.api()
+        printed = self.run_review(api, deadline=0.0)  # already expired
+        self.assertTrue(self.comments(api))
+        self.assertFalse(self.posted(api))
+        self.assertTrue(any("skipped approve" in str(c) for c in printed.call_args_list))
+
+    def test_approves_when_deadline_has_reserve_left(self):
+        import time
+        api = self.api()
+        self.run_review(api, deadline=time.monotonic() + rr.APPROVE_RESERVE_SECONDS + 60)
+        self.assertTrue(self.posted(api))
+        self.assertTrue(self.comments(api))
+
+
+class Sweep(unittest.TestCase):
+    def test_main_isolates_per_pr_exceptions(self):
+        import io
+        import os
+        from contextlib import redirect_stdout, redirect_stderr
+
+        seen: list[int] = []
+
+        class Api:
+            def whoami(self):
+                return "svc_approver"
+
+        human = pr(number=3, user={"login": "bmilco"},
+                   head={"ref": "codebot/x", "sha": SHA, "repo": {"full_name": REPO}})
+        first, second = pr(), human
+
+        def fake_review(api, pr_obj, repo, sha, mode, dry_run, run_id, deadline=None):
+            seen.append(int(pr_obj["number"]))
+            if pr_obj["number"] == 1:
+                raise RuntimeError("boom <script>\x07 " + "A" * 300)
+            return None
+
+        def fake_targets(api, pr_arg, sha_arg, event):
+            # Human first so order_prs is what puts Renovate ahead.
+            return [second, first], None
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"REVIEW_MODE": "comment", "GITEA_TOKEN_BOT": "t"}, clear=True), \
+             mock.patch.object(rr, "Gitea", lambda *a, **k: Api()), \
+             mock.patch.object(rr, "targets", fake_targets), \
+             mock.patch.object(rr, "review", fake_review), \
+             redirect_stdout(out), redirect_stderr(err):
+            rc = rr.main(["--mode", "comment"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(seen, [1, 3])  # Renovate first, then the second PR still ran
+        self.assertIn("#1", err.getvalue())
+        self.assertIn("RuntimeError", err.getvalue())
+        self.assertIn("boom script", err.getvalue())
+        self.assertNotIn("<script>", err.getvalue())
+        self.assertNotIn("\x07", err.getvalue())
+        err_line = next(l for l in err.getvalue().splitlines() if l.startswith("#1 "))
+        self.assertLessEqual(len(err_line), len("#1 ") + 200)
 
 
 class ApproverManifests(unittest.TestCase):
