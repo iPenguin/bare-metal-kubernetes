@@ -770,14 +770,14 @@ def _reviewer_http(method: str, url: str, payload: dict | None = None, timeout: 
 
 # Documented Cursor API key prefix is crsr_ (cursor.com/docs/api). Also
 # catch generic key-like prefixes, anchored so rk-/sk- cannot match inside
-# words like network-policy or disk-pressure. A 24-char alnum run is not
-# used (it rejected automountServiceAccountToken). After stripping
-# non-alphanumerics across all fields joined together, a 40+ alnum run
-# that contains 8+ digits is treated as a secret fragment.
+# words like network-policy or disk-pressure. Digit-heavy tokens are
+# checked per whitespace-separated token after punctuation is stripped:
+# 24+ alphanumerics with at least 6 letters and 6 digits. Joining every
+# field and stripping punctuation first rejected ordinary review text
+# (version bumps, ports, short paths).
 KEYISH_PREFIX = re.compile(
     r"(?i)(?<![A-Za-z0-9])(crsr_|sk-|key_|xai-|ak-|rk-|api[_-]?key)"
 )
-DIGIT_HEAVY = re.compile(r"[A-Za-z0-9]{40,}")
 APPROVAL_PHRASE = re.compile(
     r"(?i)\b(approvable|approves|approval|safe[- ]to[- ]merge|ok[- ]to[- ]merge|"
     r"approved|approve|lgtm|no[- ]issues)\b"
@@ -789,13 +789,21 @@ def alnum(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "", text or "")
 
 
-def looks_like_secret(text: str) -> bool:
-    if KEYISH_PREFIX.search(text):
-        return True
-    for match in DIGIT_HEAVY.finditer(alnum(text)):
-        if sum(ch.isdigit() for ch in match.group()) >= 8:
+def token_looks_like_secret(text: str) -> bool:
+    """True if any whitespace-separated token is 24+ alnum with 6+ letters and 6+ digits."""
+    for token in (text or "").split():
+        compact = alnum(token)
+        if len(compact) < 24:
+            continue
+        letters = sum(ch.isalpha() for ch in compact)
+        digits = sum(ch.isdigit() for ch in compact)
+        if letters >= 6 and digits >= 6:
             return True
     return False
+
+
+def looks_like_secret(text: str) -> bool:
+    return bool(KEYISH_PREFIX.search(text or "")) or token_looks_like_secret(text or "")
 
 
 def result_looks_like_secret(result: dict) -> bool:
@@ -807,8 +815,15 @@ def result_looks_like_secret(result: dict) -> bool:
         if isinstance(item, dict):
             messages.append(str(item.get("message") or ""))
             files.append(str(item.get("file") or ""))
-    for blob in (fields, messages, files, [str(result.get("stance") or "")]):
-        if looks_like_secret("\n".join(blob)):
+    # Joined-group check is only for key-like prefixes. Concatenate
+    # message/file/stance groups so a prefix split across findings is
+    # still visible. Mixed field types are joined with a newline so
+    # "low" + "sk-..." does not become "lowsk-..." and defeat the
+    # lookbehind.
+    if KEYISH_PREFIX.search("\n".join(fields)):
+        return True
+    for group in (messages, files, [str(result.get("stance") or "")]):
+        if KEYISH_PREFIX.search("".join(group)) or KEYISH_PREFIX.search("\n".join(group)):
             return True
     return False
 

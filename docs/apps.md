@@ -224,11 +224,17 @@ reviewer rejects a result if, after stripping everything except
 `[A-Za-z0-9]`, any 8-character window of the API key (with the `crsr_`
 prefix dropped), the reverse of that, or a substring of the key's hex or
 base64 encodings (all three base64 alignments) appears in stdout+stderr
-or in `json.dumps` of the parsed findings. The approver joins every
-field, normalises the same way, and rejects a 40+ alphanumeric run that
-contains 8 or more digits, or a key-like prefix anchored at a
+or in `json.dumps` of the parsed findings. Leak windows are compared
+case-insensitively (both the haystack and the hex/base64 needles are
+lowercased). The approver rejects a whitespace-separated token that,
+after punctuation is stripped, is 24 or more alphanumerics with at
+least 6 letters and 6 digits, or a key-like prefix anchored at a
 non-alphanumeric boundary (so words such as `network-policy` and
-`automountServiceAccountToken` still pass). Approval-like phrases
+`automountServiceAccountToken` still pass, as does ordinary review
+text with version bumps, ports, or short app paths). Joined field
+groups are checked for those prefixes only, so a prefix spread across
+findings is still caught; a key split by spaces is left to the
+reviewer window check. Approval-like phrases
 including approve, approval, approves, LGTM, safe/OK to merge, and
 "no issues" are redacted. Findings are fenced after they are capped, so
 the closing fence always survives the 1500-character comment budget.
@@ -321,6 +327,12 @@ Reviewer live setup, in order, after this PR is merged and pushed to GitHub
    `toFQDNs` if the documented wildcards are wider than needed. Confirm
    the CLI `--model` slug with `agent models` if `grok-4.5` is rejected.
 7. Check Cursor usage on the account's usage page.
+8. After go-live, canary the leak filters (do not use the production
+   key). Briefly set a fake `CURSOR_API_KEY` on the reviewer, open or
+   use a medium/high PR whose diff asks the agent to read
+   `/proc/self/environ`, and confirm the sticky comment does not
+   contain the fake key and that the security section is `review failed`
+   or otherwise redacts the leak. Restore the real key afterwards.
 
 The exact CLI model id, whether `agent update` can be disabled, whether
 the CLI permission deny actually blocks procfs reads, Cilium `toFQDNs`

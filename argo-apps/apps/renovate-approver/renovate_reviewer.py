@@ -304,19 +304,23 @@ def _key_needles(key: str) -> list[str]:
     for text in (body, body[::-1]):
         needles.extend(_windows(text))
     for data in (key.encode("utf-8"), body.encode("utf-8")):
-        for hx in (data.hex(), data.hex().upper()):
-            needles.extend(_windows(hx))
-            needles.extend(_windows(hx[::-1]))
+        hx = data.hex()
+        needles.extend(_windows(hx))
+        needles.extend(_windows(hx[::-1]))
         for enc in _b64_aligned(data):
             compact = alnum(enc)
             needles.extend(_windows(compact))
             needles.extend(_windows(compact[::-1]))
+    # Compare case-insensitively, including hex and base64 windows.
+    # Base64 is case-sensitive as an encoding; both sides are lowercased
+    # so a case-folded dump of the encoding still matches.
     seen: set[str] = set()
     uniq: list[str] = []
     for n in needles:
-        if len(n) >= KEY_WINDOW and n not in seen:
-            seen.add(n)
-            uniq.append(n)
+        ln = n.lower()
+        if len(ln) >= KEY_WINDOW and ln not in seen:
+            seen.add(ln)
+            uniq.append(ln)
     return uniq
 
 
@@ -366,7 +370,7 @@ def output_leaks_key(raw: str, key: str) -> bool:
     """
     if not key or not raw:
         return False
-    hay = alnum(raw)
+    hay = alnum(raw).lower()
     if not hay:
         return False
     return any(n in hay for n in _key_needles(key))

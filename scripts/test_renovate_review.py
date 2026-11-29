@@ -1314,14 +1314,15 @@ rook_version: 1.20.10
 
     def test_sanitize_rejects_split_reversed_and_spread_keys(self):
         fake = "crsr" + "_" + "".join("Tok" + str(i) for i in range(8, 20))
-        cases = [
-            self._split_every(fake, 4, " "),
+        # Dashes and dots are punctuation inside one token, so the
+        # per-token rule still fires. A reversed key with no spaces is
+        # also one token. A key spread across finding messages is caught
+        # by the joined-group prefix check.
+        for hidden in (
             self._split_every(fake, 8, "-"),
             self._split_every(fake, 11, "."),
             fake[::-1],
-            self._split_every(fake[::-1], 4, " "),
-        ]
-        for hidden in cases:
+        ):
             self.assertIsNone(rr.sanitize_security({
                 "severity": "low", "stance": hidden, "findings": [],
             }), hidden)
@@ -1331,6 +1332,41 @@ rook_version: 1.20.10
         self.assertIsNone(rr.sanitize_security({
             "severity": "low", "stance": "ok", "findings": findings,
         }))
+        # Space-separated fragments are no longer one token, so the
+        # approver does not reject them; the reviewer 8-char window
+        # check still does (see test_output_leaks_key_and_obfuscations).
+        for hidden in (
+            self._split_every(fake, 4, " "),
+            self._split_every(fake[::-1], 4, " "),
+        ):
+            self.assertIsNotNone(rr.sanitize_security({
+                "severity": "low", "stance": hidden, "findings": [],
+            }), hidden)
+
+    def test_sanitize_allows_ordinary_review_text(self):
+        stance = "bumps kubeconform 0.8.0 to 0.9.1 and helm 3.22.1 to 3.23.0 for k8s 1.36.6"
+        got = rr.sanitize_security({
+            "severity": "low", "stance": stance, "findings": [],
+        })
+        self.assertIsNotNone(got)
+        self.assertIn("kubeconform", got["stance"])
+        got = rr.sanitize_security({
+            "severity": "low", "stance": "looks fine",
+            "findings": [{"file": "service.yaml", "line": 12, "severity": "low",
+                          "message": "port 8443 and 8080 open on 10.0.0.0/8"}],
+        })
+        self.assertIsNotNone(got)
+        self.assertIn("8443", got["findings"][0]["message"])
+        findings = [{"file": f"app{i}.yaml", "line": i, "severity": "low",
+                     "message": "path listed"} for i in range(1, 9)]
+        got = rr.sanitize_security({
+            "severity": "medium", "stance": "paths app1 through app8",
+            "findings": findings,
+        })
+        self.assertIsNotNone(got)
+        self.assertEqual(len(got["findings"]), 8)
+        self.assertEqual(got["findings"][0]["file"], "app1.yaml")
+        self.assertEqual(got["findings"][7]["file"], "app8.yaml")
 
     def test_sanitize_allows_real_security_words(self):
         for word in (

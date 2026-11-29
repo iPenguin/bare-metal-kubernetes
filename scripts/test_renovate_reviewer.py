@@ -226,6 +226,8 @@ class Leaks(unittest.TestCase):
         self.assertTrue(rev.output_leaks_key(split_every(key[::-1], 4, " "), key))
         self.assertTrue(rev.output_leaks_review("", {"findings": spread_key(body)}, key))
         self.assertTrue(rev.output_leaks_key(body[:8], key))
+        self.assertTrue(rev.output_leaks_key(key.upper(), key))
+        self.assertTrue(rev.output_leaks_key(split_every(key, 4, " ").upper(), key))
         self.assertFalse(rev.output_leaks_key("no secret here", key))
 
     def test_home_is_outside_the_workspace(self):
