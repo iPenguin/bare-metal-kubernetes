@@ -138,21 +138,31 @@ pr-checks runs `scripts/validate_argo_apps.py`. It builds `argo-apps/appsets` an
 every source the way Argo does (`helm template` with the repo values files and inline
 values, `kustomize build` with `kustomize.patches`, or the plain directory), and
 checks the output with `kubeconform` at the cluster `kubernetes_version`. Core kinds use
-kubeconform's schemas and CRDs use datreeio/CRDs-catalog, pinned by commit in
-`CRD_CATALOG_REF`; bump it when a CRD schema is missing or stale. Repo-owned
-manifests and the appsets are `-strict`; third-party chart output is not.
+yannh/kubernetes-json-schema (`K8S_SCHEMA_REF`) and CRDs use datreeio/CRDs-catalog
+(`CRD_CATALOG_REF`), each pinned by commit and bumped by hand when a schema is missing
+or stale; a moving catalog would fail unrelated PRs, so these are not Renovate-managed.
+Repo-owned manifests and the appsets are `-strict`; third-party chart output is not.
 
 Run it locally with `helm`, `kustomize` and `kubeconform` on PATH (versions are pinned in
-`.gitea/workflows/pr-checks.yaml`, with sha256): `python3 scripts/validate_argo_apps.py`
-(`--only <app>`, `--list`). Chart downloads need network.
+`.gitea/workflows/pr-checks.yaml`): `python3 scripts/validate_argo_apps.py`
+(`--only <app>`, `--list`). Chart downloads need network. Renovate may bump a
+workflow `*_VERSION` pin (group "CI tool pins", kept separate from `versions.yaml`);
+the matching `*_SHA256` must be updated by hand from the release checksum file.
 
 Excluded, each with a reason in the script:
-- `SKIP_KINDS`: `CustomResourceDefinition` (no schema in either catalog) and
-  `SealedSecret` (the catalog schema rejects kubeseal's `creationTimestamp: null`).
-- `KNOWN_INVALID`: Service `gitea-http` from the gitea chart (empty `targetPort`).
+- `SKIP_KINDS` applies to every rendered object, repo-owned and chart output alike:
+  `CustomResourceDefinition` (no schema in either catalog) and `SealedSecret` (the
+  catalog schema rejects the `creationTimestamp: null` kubeseal writes).
+- `KNOWN_INVALID`: Service `gitea-http` from the gitea chart renders an empty
+  `targetPort`; the validator patches that one field to the Service's `port` and
+  still schema-checks the object.
 - `SKIPPED_APPSETS`: `test-apps` (its sources come from other repos at runtime).
-- Template parameters from plugin and matrix generators (the `dig` IPs) get placeholder
-  values, so those apps are checked with documentation addresses.
+- Dig-plugin parameters (`ipv4_address`, `ipv6_address`, `secondary_ipv4`,
+  `secondary_ipv6`) get documentation-range placeholders. Any other missing key
+  fails, matching Argo's `missingkey=error`. A matrix of list, git-directory and
+  plugin generators is expanded (cartesian product, capped at 64; over that,
+  split the ApplicationSet or add it to `SKIPPED_APPSETS`). `test-apps` stays
+  skipped because its matrix uses the Gitea SCM provider.
 
 ## Renovate
 

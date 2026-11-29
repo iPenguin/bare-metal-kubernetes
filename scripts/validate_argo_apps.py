@@ -7,17 +7,18 @@ What is checked, the way Argo CD builds it:
   (`helm template` for chart sources, `kustomize build` for path sources with a
   kustomization, plain files otherwise) and the result is checked.
 
-Schemas: Kubernetes core from kubeconform's default catalog at the cluster version
-(hosts/group_vars/all/versions.yaml), CRDs from the datreeio CRDs-catalog pinned to
-CRD_CATALOG_REF. A kind with no schema fails unless it is listed in SKIP_KINDS.
-Third-party chart output is checked without -strict (unknown fields are the chart's
-business); repo-owned manifests and the appsets are checked with -strict.
+Schemas: Kubernetes core from yannh/kubernetes-json-schema and CRDs from
+datreeio/CRDs-catalog, each pinned by commit (K8S_SCHEMA_REF, CRD_CATALOG_REF).
+A kind with no schema fails unless it is listed in SKIP_KINDS. Third-party chart
+output is checked without -strict (unknown fields are the chart's business);
+repo-owned manifests and the appsets are checked with -strict.
 
-Go-template parameters in an ApplicationSet are filled from `list` and `git`
-directory generators; any other parameter gets a documentation-range placeholder
-(IPv4 192.0.2.10, IPv6 2001:db8::10, otherwise `placeholder`). An ApplicationSet
-that needs more than that must be named in SKIPPED_APPSETS with a reason; its own
-manifest is still schema-checked through the appsets build.
+Go-template parameters come from list, git-directory and plugin generators (a
+matrix of those is the cartesian product, capped at MATRIX_CAP). Missing dig-plugin keys
+(ipv4_address, ipv6_address, secondary_ipv4, secondary_ipv6) get documentation-
+range placeholders; any other missing key fails, matching missingkey=error.
+An ApplicationSet that needs more than that must be named in SKIPPED_APPSETS
+with a reason; its own manifest is still schema-checked through the appsets build.
 
 Needs on PATH: helm, kustomize, kubeconform. Chart and schema downloads use the
 network. Stdlib and PyYAML only.
@@ -43,30 +44,52 @@ APPSETS = "argo-apps/appsets"
 BOOTSTRAP = "argo-apps/bootstrap"
 VERSIONS_FILE = "hosts/group_vars/all/versions.yaml"
 
-# datreeio/CRDs-catalog commit. Pinned by hand (a moving catalog would fail
-# unrelated PRs); bump it when a CRD schema is missing or stale.
+# Catalog commits, bumped by hand when a schema is missing or stale. A moving
+# catalog would fail unrelated PRs, so these are not Renovate-managed.
 CRD_CATALOG_REF = "b50f3fbc45169a14b6d2d3f767b32fd96ef4a3fa"  # pragma: allowlist secret
 CRD_SCHEMA = (
     "https://raw.githubusercontent.com/datreeio/CRDs-catalog/"
     + CRD_CATALOG_REF
     + "/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 )
+K8S_SCHEMA_REF = "e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1"  # pragma: allowlist secret
+K8S_SCHEMA = (
+    "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/"
+    + K8S_SCHEMA_REF
+    + "/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/"
+    "{{.ResourceKind}}{{.KindSuffix}}.json"
+)
 
-# Kinds that have no schema in either catalog. Each needs a reason.
+# Kinds that have no usable schema in either catalog. Each needs a reason.
+# These skips apply to every rendered object, repo-owned and chart output alike.
 SKIP_KINDS: dict[str, str] = {
     "CustomResourceDefinition": "no apiextensions.k8s.io schema in either catalog; chart-owned CRD bodies",
     "SealedSecret": "catalog schema rejects the `creationTimestamp: null` that kubeseal writes; payload is encrypted",  # pragma: allowlist secret
 }
 
-# Individual rendered resources dropped before validation: (app, kind, name) -> reason.
+# Per-resource fixes applied before validation: (app, kind, name) -> reason.
+# Patch the broken field only; the rest of the object is still checked.
 KNOWN_INVALID: dict[tuple[str, str, str], str] = {
-    ("gitea", "Service", "gitea-http"): "gitea chart 12.7.0 renders an empty targetPort on this Service",
+    ("gitea", "Service", "gitea-http"): (
+        "gitea chart 12.7.0 renders an empty targetPort; patched to the Service port"
+    ),
 }
 
 # ApplicationSets that cannot be rendered offline. Each needs a reason.
 SKIPPED_APPSETS: dict[str, str] = {
     "test-apps": "sources come from other repos' deploy/homelab.yaml through templatePatch",
 }
+
+# Dig-plugin keys only. list/git-directory keys (host, cluster, path.*) must
+# come from the generator; a typo fails, matching missingkey=error.
+PLACEHOLDERS: dict[str, str] = {
+    "ipv4_address": "192.0.2.10",
+    "ipv6_address": "2001:db8::10",
+    "secondary_ipv4": "192.0.2.11",
+    "secondary_ipv6": "2001:db8::11",
+}
+
+MATRIX_CAP = 64
 
 HELM_KEYS = {"releaseName", "valueFiles", "values", "valuesObject", "parameters", "skipCrds"}
 KUSTOMIZE_KEYS = {"patches", "namespace"}
@@ -108,15 +131,6 @@ class Rendered:
 
 # ---------- ApplicationSet expansion ----------
 
-def placeholder(name: str) -> str:
-    low = name.lower()
-    if "ipv4" in low:
-        return "192.0.2.10"
-    if "ipv6" in low:
-        return "2001:db8::10"
-    return "placeholder"
-
-
 def lookup(params: dict, dotted: str) -> object | None:
     cur: object = params
     for part in dotted.split("."):
@@ -127,11 +141,16 @@ def lookup(params: dict, dotted: str) -> object | None:
 
 
 def subst(obj: object, params: dict) -> object:
-    """Fill {{ .name }} in every string; unknown names get a placeholder."""
+    """Fill {{ .name }} from params or PLACEHOLDERS; any other missing key fails."""
     if isinstance(obj, str):
         def one(m: re.Match) -> str:
-            value = lookup(params, m.group(1))
-            return str(value) if value is not None else placeholder(m.group(1))
+            key = m.group(1)
+            value = lookup(params, key)
+            if value is not None:
+                return str(value)
+            if key in PLACEHOLDERS:
+                return PLACEHOLDERS[key]
+            raise ValidationError(f"missing template key {key!r}")
         return SIMPLE_TEMPLATE.sub(one, obj)
     if isinstance(obj, list):
         return [subst(x, params) for x in obj]
@@ -151,29 +170,67 @@ def has_template(obj: object) -> bool:
     return False
 
 
+def cartesian(groups: list[list[dict]]) -> list[dict]:
+    out: list[dict] = [{}]
+    for group in groups:
+        out = [{**a, **b} for a in out for b in group]
+        if len(out) > MATRIX_CAP:
+            raise ValidationError(
+                f"matrix cartesian product exceeds {MATRIX_CAP} combinations; "
+                "split the ApplicationSet or add it to SKIPPED_APPSETS"
+            )
+    return out
+
+
+def generator_sets(gen: dict, root: Path, *, in_matrix: bool = False) -> list[dict]:
+    """Parameter sets from one generator. Matrix children must be expandable."""
+    if "matrix" in gen:
+        children = gen["matrix"].get("generators") or []
+        return cartesian([generator_sets(c, root, in_matrix=True) for c in children])
+    if "list" in gen:
+        return [dict(e) for e in gen["list"].get("elements") or []]
+    if "git" in gen and gen["git"].get("directories"):
+        sets: list[dict] = []
+        for d in gen["git"]["directories"]:
+            if d.get("exclude"):
+                continue
+            for match in sorted(glob.glob(str(root / d["path"]))):
+                p = Path(match)
+                if p.is_dir():
+                    sets.append({"path": {"path": str(p.relative_to(root)), "basename": p.name}})
+        return sets
+    if "plugin" in gen:
+        return [dict(PLACEHOLDERS)]
+    if in_matrix:
+        kind = next(iter(gen), "unknown")
+        raise ValidationError(
+            f"matrix generator {kind!r} cannot be expanded offline; "
+            "add the ApplicationSet to SKIPPED_APPSETS"
+        )
+    return [{}]
+
+
 def param_sets(generators: list[dict], root: Path) -> list[dict]:
-    """Parameter sets from list and git-directory generators; otherwise one empty set."""
+    """Union of top-level generators; a matrix is the cartesian product of its children."""
     sets: list[dict] = []
     for gen in generators or []:
-        if "list" in gen:
-            sets += [dict(e) for e in gen["list"].get("elements") or []]
-        elif "git" in gen and gen["git"].get("directories"):
-            for d in gen["git"]["directories"]:
-                if d.get("exclude"):
-                    continue
-                for match in sorted(glob.glob(str(root / d["path"]))):
-                    p = Path(match)
-                    if p.is_dir():
-                        sets.append({"path": {"path": str(p.relative_to(root)), "basename": p.name}})
+        sets.extend(generator_sets(gen, root))
     return sets or [{}]
+
+
+def require_safe_token(field: str, value: str) -> str:
+    """Reject a helm/argo token that would be parsed as a flag or split into arguments."""
+    if value and (value.startswith("-") or any(c.isspace() for c in value)):
+        raise ValidationError(f"{field} {value!r} starts with '-' or contains whitespace")
+    return value
 
 
 def to_source(raw: dict) -> Source:
     return Source(
-        repo_url=raw.get("repoURL", ""),
+        repo_url=require_safe_token("repoURL", raw.get("repoURL", "")),
         path=raw.get("path", ""),
-        chart=raw.get("chart", ""),
-        revision=str(raw.get("targetRevision", "")),
+        chart=require_safe_token("chart", raw.get("chart", "")),
+        revision=require_safe_token("targetRevision", str(raw.get("targetRevision", ""))),
         ref=raw.get("ref", ""),
         helm=raw.get("helm") or {},
         kustomize=raw.get("kustomize") or {},
@@ -206,9 +263,26 @@ def apps_from_appset(doc: dict, origin: str, root: Path = ROOT) -> list[App]:
 
 # ---------- running tools ----------
 
+def tool_env(tmp: Path) -> dict[str, str]:
+    """PATH, HOME and Helm/kubeconform cache dirs only; never the job environment."""
+    home = tmp / "home"
+    home.mkdir(parents=True, exist_ok=True)
+    return {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(home),
+        "HELM_CACHE_HOME": str(tmp / "helm-cache"),
+        "HELM_CONFIG_HOME": str(tmp / "helm-config"),
+        "HELM_DATA_HOME": str(tmp / "helm-data"),
+    }
+
+
 def run(cmd: list[str], *, stdin: str | None = None, cwd: Path | None = None,
-        env: dict | None = None, retries: int = 0) -> str:
-    """Run a tool; return stdout. Retries transient network failures."""
+        env: dict | None = None, tmp: Path | None = None, retries: int = 0) -> str:
+    """Run a tool with a minimal env; return stdout. Retries transient network failures."""
+    if env is None:
+        if tmp is None:
+            tmp = Path(tempfile.mkdtemp(prefix="validate-argo-"))
+        env = tool_env(tmp)
     for attempt in range(retries + 1):
         proc = subprocess.run(
             cmd, input=stdin, capture_output=True, text=True, cwd=cwd, env=env, timeout=600, check=False,
@@ -232,6 +306,8 @@ def cluster_version(root: Path = ROOT) -> str:
 
 def chart_args(src: Source) -> list[str]:
     """`helm template` chart arguments: OCI for a registry without a scheme, else --repo."""
+    require_safe_token("chart", src.chart)
+    require_safe_token("repoURL", src.repo_url)
     if src.repo_url.startswith(("http://", "https://")):
         return [src.chart, "--repo", src.repo_url]
     if src.repo_url.startswith("oci://"):
@@ -243,8 +319,12 @@ def helm_command(app: App, src: Source, kube_version: str, files: list[str], set
     unknown = set(src.helm) - HELM_KEYS
     if unknown:
         raise ValidationError(f"{app.origin}: {app.name}: unsupported helm keys {sorted(unknown)}")
-    cmd = ["helm", "template", str(src.helm.get("releaseName") or app.name), *chart_args(src),
-           "--version", src.revision, "--namespace", app.namespace,
+    require_safe_token("targetRevision", src.revision)
+    require_safe_token("name", app.name)
+    release = require_safe_token("releaseName", str(src.helm.get("releaseName") or app.name))
+    namespace = require_safe_token("namespace", app.namespace)
+    cmd = ["helm", "template", release, *chart_args(src),
+           "--version", src.revision, "--namespace", namespace,
            "--kube-version", kube_version]
     if not src.helm.get("skipCrds"):
         cmd.append("--include-crds")
@@ -255,24 +335,41 @@ def helm_command(app: App, src: Source, kube_version: str, files: list[str], set
     return cmd
 
 
+def under_root(root: Path, *parts: str, label: str) -> Path:
+    """Join path parts under root; reject absolute parts and any resolution that leaves the repo."""
+    base = root.resolve()
+    for part in parts:
+        if not part or Path(part).is_absolute():
+            raise ValidationError(f"{label}: path {part!r} is empty or absolute")
+    path = base.joinpath(*parts).resolve()
+    if not path.is_relative_to(base):
+        raise ValidationError(f"{label}: path escapes the repo")
+    return path
+
+
 def value_files(app: App, src: Source, root: Path, tmp: Path) -> list[str]:
     files: list[str] = []
+    label = f"{app.origin}: {app.name}: value file"
     for vf in src.helm.get("valueFiles") or []:
         if vf.startswith("$"):
             rel = vf.split("/", 1)[1] if "/" in vf else ""
-            path = root / rel
+            path = under_root(root, rel, label=f"{label} {vf}")
         else:
-            path = root / src.path / vf
+            parts = [p for p in (src.path, vf) if p]
+            path = under_root(root, *parts, label=f"{label} {vf}")
         if not path.is_file():
-            raise ValidationError(f"{app.origin}: {app.name}: value file {vf} not found in the repo")
+            raise ValidationError(f"{label} {vf} not found in the repo")
         files.append(str(path))
     inline = src.helm.get("values")
     if src.helm.get("valuesObject"):
         inline = yaml.safe_dump(src.helm["valuesObject"])
     if inline:
-        f = tmp / f"{app.name}-inline-values.yaml"
-        f.write_text(inline)
-        files.append(str(f))
+        fd, name = tempfile.mkstemp(suffix="-inline-values.yaml", dir=tmp)
+        try:
+            os.write(fd, inline.encode())
+        finally:
+            os.close(fd)
+        files.append(name)
     return files
 
 
@@ -297,7 +394,7 @@ def kustomize_build(path: Path, src: Source | None, tmp: Path, label: str) -> st
             doc["namespace"] = extra["namespace"]
         (overlay / "kustomization.yaml").write_text(yaml.safe_dump(doc))
         target = overlay
-    return run(["kustomize", "build", str(target)])
+    return run(["kustomize", "build", str(target)], tmp=tmp)
 
 
 def directory_manifests(path: Path, exclude: set[Path]) -> str:
@@ -309,7 +406,20 @@ def directory_manifests(path: Path, exclude: set[Path]) -> str:
     return "\n---\n".join(f.read_text() for f in files)
 
 
-def drop_known_invalid(app: str, text: str) -> str:
+def patch_gitea_http(doc: dict) -> dict:
+    for port in (doc.get("spec") or {}).get("ports") or []:
+        if isinstance(port, dict) and port.get("targetPort") in (None, ""):
+            port["targetPort"] = port.get("port")
+    return doc
+
+
+PATCHERS = {
+    ("gitea", "Service", "gitea-http"): patch_gitea_http,
+}
+
+
+def patch_known_invalid(app: str, text: str) -> str:
+    """Apply KNOWN_INVALID field patches; keep the object so the rest is still checked."""
     keep: list[str] = []
     for chunk in re.split(r"^---[ \t]*$", text, flags=re.M):
         try:
@@ -318,8 +428,9 @@ def drop_known_invalid(app: str, text: str) -> str:
             doc = None
         if isinstance(doc, dict):
             key = (app, str(doc.get("kind")), str((doc.get("metadata") or {}).get("name")))
-            if key in KNOWN_INVALID:
-                continue
+            patcher = PATCHERS.get(key)
+            if patcher is not None:
+                chunk = yaml.safe_dump(patcher(doc), sort_keys=False)
         keep.append(chunk)
     return "\n---\n".join(keep)
 
@@ -332,14 +443,12 @@ def render_app(app: App, root: Path, kube_version: str, tmp: Path) -> list[Rende
             files = value_files(app, src, root, tmp)
             sets = [f"{p['name']}={p['value']}" for p in src.helm.get("parameters") or []]
             cmd = helm_command(app, src, kube_version, files, sets)
-            env = dict(os.environ, HELM_CACHE_HOME=str(tmp / "helm-cache"),
-                       HELM_CONFIG_HOME=str(tmp / "helm-config"), HELM_DATA_HOME=str(tmp / "helm-data"))
-            text = drop_known_invalid(app.name, run(cmd, env=env, retries=2))
+            text = patch_known_invalid(app.name, run(cmd, tmp=tmp, retries=2))
             out.append(Rendered(f"{app.name}: chart {src.chart} {src.revision}", text, strict=False))
         elif src.path:
-            path = root / src.path
+            path = under_root(root, src.path, label=f"{app.origin}: {app.name}: path")
             if not path.is_dir():
-                raise ValidationError(f"{app.origin}: {app.name}: path {src.path} not found")
+                raise ValidationError(f"{app.origin}: {app.name}: path {src.path} is not a directory")
             label = f"{app.name}: {src.path}"
             if has_kustomization(path):
                 text = kustomize_build(path, src, tmp, label)
@@ -353,9 +462,11 @@ def render_app(app: App, root: Path, kube_version: str, tmp: Path) -> list[Rende
     return out
 
 
-def kubeconform_command(kube_version: str, strict: bool) -> list[str]:
+def kubeconform_command(kube_version: str, strict: bool, cache: Path | None = None) -> list[str]:
     cmd = ["kubeconform", "-summary", "-kubernetes-version", kube_version,
-           "-schema-location", "default", "-schema-location", CRD_SCHEMA]
+           "-schema-location", K8S_SCHEMA, "-schema-location", CRD_SCHEMA]
+    if cache is not None:
+        cmd += ["-cache", str(cache)]
     if strict:
         cmd.append("-strict")
     if SKIP_KINDS:
@@ -363,8 +474,10 @@ def kubeconform_command(kube_version: str, strict: bool) -> list[str]:
     return [*cmd, "-"]
 
 
-def check(rendered: Rendered, kube_version: str) -> str:
-    out = run(kubeconform_command(kube_version, rendered.strict), stdin=rendered.text)
+def check(rendered: Rendered, kube_version: str, tmp: Path) -> str:
+    cache = tmp / "kubeconform-cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    out = run(kubeconform_command(kube_version, rendered.strict, cache), stdin=rendered.text, tmp=tmp)
     return out.strip().splitlines()[-1] if out.strip() else "no output"
 
 
@@ -387,7 +500,7 @@ def jobs(root: Path, kube_version: str, tmp: Path, only: str | None):
         if only and only != rel:
             continue
         yield rel, lambda rel=rel: [(rel, check(
-            Rendered(rel, kustomize_build(root / rel, None, tmp, rel), True), kube_version))]
+            Rendered(rel, kustomize_build(root / rel, None, tmp, rel), True), kube_version, tmp))]
     for origin, doc in load_appsets(root):
         name = doc["metadata"]["name"]
         if name in SKIPPED_APPSETS:
@@ -398,7 +511,7 @@ def jobs(root: Path, kube_version: str, tmp: Path, only: str | None):
             if only and only != app.name:
                 continue
             yield app.name, lambda app=app: [
-                (r.label, check(r, kube_version)) for r in render_app(app, root, kube_version, tmp)
+                (r.label, check(r, kube_version, tmp)) for r in render_app(app, root, kube_version, tmp)
             ]
 
 
