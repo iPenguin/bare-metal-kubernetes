@@ -313,31 +313,24 @@ issues, which is enough to comment on any PR in this repo.
   `python3 scripts/renovate_review.py --dry-run --token-file <read-only token file>`.
   Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 
-Reviewer live setup, in order, after this PR is merged and pushed to GitHub
-(Argo CD tracks GitHub):
+The reviewer Deployment is pinned to
+`harbor.clt.milco.casa/homelab/renovate-reviewer:sha-<12>@sha256:<digest>`
+with `replicas: 1`. `.gitea/workflows/renovate-reviewer.yaml` builds on
+master and also tags `sha-<12-char git sha>` and `:YYYYMMDD`. Harbor tag
+immutability is enabled on the `homelab` project, so the `sha-*` tags
+cannot be overwritten. `.gitea/workflows/ai-base.yaml` still pushes a
+mutable `:latest` (and has no `github.ref == master` job guard);
+tightening that is a separate stream. After a new image is pushed, pin
+the new `sha-<12>` tag and digest together. To stop Cursor calls, set
+`REVIEWER_MODE=off` or `replicas: 0`.
 
-1. Wait for `.gitea/workflows/renovate-reviewer.yaml` to build and push
-   `harbor.clt.milco.casa/homelab/renovate-reviewer` on master (the job
-   also tags `sha-<12-char git sha>`). The Deployment image is
-   `:unpinned-do-not-scale`, which is intentionally unpullable, so a
-   scale-up fails closed until a follow-up sets both
-   `image: ...@sha256:<digest>` and `replicas: 1` together.
-2. Enable Harbor tag immutability on the `homelab` project so those tags
-   cannot be overwritten. `.gitea/workflows/ai-base.yaml` still pushes
-   a mutable `:latest` (and has no `github.ref == master` job guard);
-   tightening that is a separate stream and is not changed here.
-3. Apply the AppProject whitelist so Deployment and Service are allowed.
-   Bootstrap is not Argo-synced: `kubectl apply -k argo-apps/bootstrap`.
-4. Put the Cursor API key in OpenBao at
-   `kv/apps/renovate-approver/cursor-api-key`, field `token`. Do not record
-   the value in git or chat.
-5. After the digest is pinned and the key is in OpenBao, set `replicas: 1`
-   in the same follow-up that pins `@sha256`.
-6. On the first run, observe egress hosts and tighten the reviewer's
+Remaining go-live checks (Argo CD tracks GitHub; push master first):
+
+1. On the first run, observe egress hosts and tighten the reviewer's
    `toFQDNs` if the documented wildcards are wider than needed. Confirm
    the CLI `--model` slug with `agent models` if `grok-4.5` is rejected.
-7. Check Cursor usage on the account's usage page.
-8. After go-live, canary the leak filters (do not use the production
+2. Check Cursor usage on the account's usage page.
+3. After go-live, canary the leak filters (do not use the production
    key). Briefly set a fake `CURSOR_API_KEY` on the reviewer, open or
    use a medium/high PR whose diff asks the agent to read
    `/proc/self/environ`, and confirm the sticky comment does not
