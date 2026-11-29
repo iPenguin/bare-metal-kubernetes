@@ -37,11 +37,11 @@ ports:
       ssh: true
     protocol: TCP
     # Traefik v3 default readTimeout is 60s for the entire request body.
-    # Harbor blob PUTs of ~240 MiB over the runner hairpin take longer
-    # (~1.2 MiB/s), so docker push fails with 499 / blob upload invalid.
+    # The ~237 MiB Harbor layer needs ~3.5 min at the observed rate
+    # (~1.2 MiB/s); 5m covers that without a 10m cluster-wide window.
     transport:
       respondingTimeouts:
-        readTimeout: 10m
+        readTimeout: 5m
   traefik:
     port: 9000
     expose:
