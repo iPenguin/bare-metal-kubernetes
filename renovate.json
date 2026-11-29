@@ -19,23 +19,13 @@
       "description": "Version pins annotated with '# renovate:' comments",
       "managerFilePatterns": [
         "/^hosts/group_vars/all/versions\\.yaml$/",
-        "/^argo-apps/apps/gitea/values\\.yaml$/"
-      ],
-      "matchStrings": [
-        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(\\s+registryUrl=(?<registryUrl>\\S+))?(\\s+extractVersion=(?<extractVersion>\\S+))?\\s*\\n[ \\t]*[a-z0-9_]+:\\s*['\"]?(?<currentValue>[^'\"\\s@]+)(@(?<currentDigest>sha256:[a-f0-9]{64}))?"
-      ],
-      "extractVersionTemplate": "{{#if extractVersion}}{{{extractVersion}}}{{else}}^v?(?<version>.+)${{/if}}"
-    },
-    {
-      "customType": "regex",
-      "description": "Annotated pins in Gitea workflows",
-      "managerFilePatterns": [
+        "/^argo-apps/apps/gitea/values\\.yaml$/",
         "/^\\.gitea/workflows/.+\\.ya?ml$/"
       ],
       "matchStrings": [
-        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)\\s*\\n\\s+GITLEAKS_VERSION:\\s+(?<currentValue>\\S+)"
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(\\s+registryUrl=(?<registryUrl>\\S+))?(\\s+extractVersion=(?<extractVersion>\\S+))?\\s*\\n[ \\t]*[A-Za-z0-9_]+:\\s*['\"]?(?<currentValue>[^'\"\\s@]+)(@(?<currentDigest>sha256:[a-f0-9]{64}))?"
       ],
-      "extractVersionTemplate": "^v?(?<version>.+)$"
+      "extractVersionTemplate": "{{#if extractVersion}}{{{extractVersion}}}{{else}}^v?(?<version>.+)${{/if}}"
     },
     {
       "customType": "regex",

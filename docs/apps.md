@@ -131,6 +131,29 @@ configs, recipes, and prompts do not belong in this repo.
   `publicKey` and `email`. Add the public key to the GitHub account with
   `email` verified, as a Signing key.
 
+## Argo app validation
+
+pr-checks runs `scripts/validate_argo_apps.py`. It builds `argo-apps/appsets` and
+`argo-apps/bootstrap` with `kustomize build`, expands each ApplicationSet app, renders
+every source the way Argo does (`helm template` with the repo values files and inline
+values, `kustomize build` with `kustomize.patches`, or the plain directory), and
+checks the output with `kubeconform` at the cluster `kubernetes_version`. Core kinds use
+kubeconform's schemas and CRDs use datreeio/CRDs-catalog, pinned by commit in
+`CRD_CATALOG_REF`; bump it when a CRD schema is missing or stale. Repo-owned
+manifests and the appsets are `-strict`; third-party chart output is not.
+
+Run it locally with `helm`, `kustomize` and `kubeconform` on PATH (versions are pinned in
+`.gitea/workflows/pr-checks.yaml`, with sha256): `python3 scripts/validate_argo_apps.py`
+(`--only <app>`, `--list`). Chart downloads need network.
+
+Excluded, each with a reason in the script:
+- `SKIP_KINDS`: `CustomResourceDefinition` (no schema in either catalog) and
+  `SealedSecret` (the catalog schema rejects kubeseal's `creationTimestamp: null`).
+- `KNOWN_INVALID`: Service `gitea-http` from the gitea chart (empty `targetPort`).
+- `SKIPPED_APPSETS`: `test-apps` (its sources come from other repos at runtime).
+- Template parameters from plugin and matrix generators (the `dig` IPs) get placeholder
+  values, so those apps are checked with documentation addresses.
+
 ## Renovate
 
 Renovate runs hourly from the Gitea repo `homelab/renovate` on the Actions

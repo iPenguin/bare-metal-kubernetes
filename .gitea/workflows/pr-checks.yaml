@@ -29,6 +29,18 @@ env:
   GITLEAKS_VERSION: 8.30.1
   # Must be updated with GITLEAKS_VERSION (linux_x64 checksums.txt).
   GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  # pragma: allowlist secret
+  # Argo app validators (scripts/validate_argo_apps.py). Each SHA256 must be updated with its
+  # version: helm and kubeconform from the release checksum files, kustomize from checksums.txt
+  # (linux amd64 tarballs).
+  # renovate: datasource=github-releases depName=helm/helm
+  HELM_VERSION: 3.22.1
+  HELM_SHA256: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea  # pragma: allowlist secret
+  # renovate: datasource=github-releases depName=kubernetes-sigs/kustomize extractVersion=^kustomize/v(?<version>.+)$
+  KUSTOMIZE_VERSION: 5.8.3
+  KUSTOMIZE_SHA256: cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61  # pragma: allowlist secret
+  # renovate: datasource=github-releases depName=yannh/kubeconform
+  KUBECONFORM_VERSION: 0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  # pragma: allowlist secret
 
 jobs:
   pr-checks:
@@ -61,6 +73,22 @@ jobs:
         run: python3 scripts/check-runner-labels.py
       - name: Script tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Install Argo validators
+        run: |
+          fetch() {
+            curl -fsSL --retry 3 -o "/tmp/$1" "$2"
+            echo "$3  /tmp/$1" | sha256sum -c
+          }
+          mkdir -p /tmp/validators
+          fetch helm.tgz "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" "${HELM_SHA256}"
+          tar -xzf /tmp/helm.tgz -C /tmp/validators --strip-components=1 linux-amd64/helm
+          fetch kustomize.tgz "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz" "${KUSTOMIZE_SHA256}"
+          tar -xzf /tmp/kustomize.tgz -C /tmp/validators kustomize
+          fetch kubeconform.tgz "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" "${KUBECONFORM_SHA256}"
+          tar -xzf /tmp/kubeconform.tgz -C /tmp/validators kubeconform
+          echo /tmp/validators >> "$GITHUB_PATH"
+      - name: Validate Argo apps
+        run: python3 scripts/validate_argo_apps.py
       - name: gitleaks
         run: |
           archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
