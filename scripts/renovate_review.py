@@ -16,8 +16,8 @@ by svc_renovate, every `pr-checks / *` job with a successful
 ignored; anything else must be success), each of those statuses pointing at
 a successful job of the newest `pr-checks.yaml@refs/pull/N/head` Actions
 run on that SHA, started by svc_renovate (L2). Files, commits and diffs are
-read for that head SHA. Non-Renovate PRs are rated by paths only and are
-never auto-approved.
+read for that head SHA. Non-Renovate PRs are rated on paths and the diff,
+and are never auto-approved.
 
 The rating is the deterministic floor from the risk rubric: the highest
 match wins, and anything not known to be low is at least medium. For
@@ -52,6 +52,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -61,6 +62,9 @@ from pathlib import Path
 RENOVATE_LOGIN = "svc_renovate"
 BOT_LOGIN = "svc_grokbot"
 APPROVER_LOGIN = "svc_approver"
+# Job budget, matching CronJob activeDeadlineSeconds unless overridden.
+DEFAULT_BUDGET_SECONDS = 180
+APPROVE_RESERVE_SECONDS = 30
 BRANCH_PREFIX = "renovate/"
 REQUIRED_CHECKS = "pr-checks / *"
 PR_EVENT, PUSH_EVENT = "pull_request)", "push)"
@@ -442,6 +446,27 @@ def is_renovate_pr(pr: dict) -> bool:
     )
 
 
+def order_prs(prs: list[dict]) -> list[dict]:
+    """Renovate PRs first so a tight job budget is spent on the ones we can approve."""
+    reno = [p for p in prs if is_renovate_pr(p)]
+    other = [p for p in prs if not is_renovate_pr(p)]
+    return reno + other
+
+
+def budget_seconds() -> int:
+    raw = (os.environ.get("APPROVE_BUDGET_SECONDS") or str(DEFAULT_BUDGET_SECONDS)).strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        value = DEFAULT_BUDGET_SECONDS
+    return max(value, 0)
+
+
+def approve_time_left(deadline: float) -> bool:
+    """True when at least APPROVE_RESERVE_SECONDS remain before the job deadline."""
+    return (deadline - time.monotonic()) >= APPROVE_RESERVE_SECONDS
+
+
 def rate(deps: list[Dep], files: list[str], labels: list[str], pins: set[str], diff: str,
          require_table: bool = True) -> Rating:
     r = Rating()
@@ -740,6 +765,9 @@ def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], com
         security_review_line(rating.level),
         "",
         f"**To complete the update**: {completion(files, [d for d, _, _ in rating.deps])}",
+        "",
+        "This is the current review. Older review comments from "
+        f"{BOT_LOGIN} are superseded and can be ignored.",
     ]
     return marker + "\n" + inert("\n".join(lines)) + "\n"
 
@@ -852,7 +880,8 @@ def pins_at_base(api: Gitea, base_sha: str, number: int) -> set[str]:
     return pins
 
 
-def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run: bool, run_id: str) -> None:
+def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run: bool, run_id: str,
+           deadline: float | None = None) -> None:
     n = int(pr["number"])
     head_sha = str(pr["head"]["sha"])
     base_sha = str(pr.get("merge_base") or "")
@@ -893,15 +922,22 @@ def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run:
     print(f"#{n} {LEVELS[rating.level].upper()} gate: {'pass' if not problems else 'blocked: ' + '; '.join(problems)}")
     if mode == "approve":
         check_approver(api, pr, commits)
+    skip_approve = (
+        mode == "approve"
+        and deadline is not None
+        and not approve_time_left(deadline)
+    )
+    if skip_approve:
+        print(f"#{n} skipped approve: less than {APPROVE_RESERVE_SECONDS}s left in the job budget")
     if dry_run:
         print(body)
-        if mode == "approve":
+        if mode == "approve" and not skip_approve:
             maybe_approve(api, n, head_sha, rating, problems, True, pr, commits)
         return
-    # Comment on every PR, then approve only if the gate and rating allow it.
+    # Comment on every PR, then approve only if the gate, rating and budget allow it.
     login = APPROVER_LOGIN if mode == "approve" else api.whoami()
     post_sticky(api, n, body, login)
-    if mode == "approve":
+    if mode == "approve" and not skip_approve:
         maybe_approve(api, n, head_sha, rating, problems, False, pr, commits)
 
 
@@ -1066,15 +1102,15 @@ def main(argv: list[str] | None = None) -> int:
     if not prs:
         print("no matching open PR")
         return 0
+    deadline = time.monotonic() + budget_seconds()
     rc = 0
-    for pr in prs:
+    for pr in order_prs(prs):
+        number = clean(str((pr or {}).get("number") or "?"), 20)
         try:
-            review(api, pr, repo, sha, mode, args.dry_run, run_id)
-        except urllib.error.HTTPError as e:
-            print(f"#{pr.get('number')} API error {e.code} {clean(e.reason, 40)}", file=sys.stderr)
-            rc = 1
-        except ApproveError as e:
-            print(str(e), file=sys.stderr)
+            review(api, pr, repo, sha, mode, args.dry_run, run_id, deadline)
+        except Exception as exc:
+            err = clean(f"{type(exc).__name__}: {exc}", 200)
+            print(f"#{number} {err}", file=sys.stderr)
             rc = 1
     return rc
 

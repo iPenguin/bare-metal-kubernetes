@@ -623,6 +623,8 @@ class Comment(unittest.TestCase):
         self.assertIn("not run (low)", one)
         self.assertIn("**Security review**", one)
         self.assertIn("author=`svc_renovate`", one)
+        self.assertIn("This is the current review.", one)
+        self.assertIn("svc_grokbot are superseded", one)
 
     def test_no_mentions_or_links(self):
         body = table("| [@admin https://evil.example/x www.evil.example a@b.example](https://x) | patch | `1.0.0` → `1.0.1` |")
@@ -740,6 +742,12 @@ class Targets(unittest.TestCase):
         prs, sha = rr.targets(self.Api([pr(), mine]), "", "", {})
         self.assertEqual([p["number"] for p in prs], [1, 3])
         self.assertIsNone(sha)
+
+    def test_renovate_prs_are_processed_first(self):
+        human = pr(number=3, user={"login": "bmilco"},
+                   head={"ref": "codebot/x", "sha": BASE, "repo": {"full_name": REPO}})
+        self.assertEqual([p["number"] for p in rr.order_prs([human, pr()])], [1, 3])
+        self.assertEqual([p["number"] for p in rr.order_prs([pr(), human])], [1, 3])
 
     def test_bad_sha_refused(self):
         with self.assertRaises(SystemExit):
@@ -862,7 +870,8 @@ class Approve(unittest.TestCase):
 
         return Api()
 
-    def run_review(self, api, mode="approve", dry_run=False, body=None, statuses=None, **pr_over):
+    def run_review(self, api, mode="approve", dry_run=False, body=None, statuses=None,
+                   deadline=None, **pr_over):
         p = pr(body=body or self.BODY, **pr_over)
         if statuses is not None:
             orig = api.call
@@ -873,7 +882,7 @@ class Approve(unittest.TestCase):
                 return orig(method, path, data)
             api.call = call
         with mock.patch("builtins.print") as printed:
-            rr.review(api, p, REPO, SHA, mode, dry_run, "1")
+            rr.review(api, p, REPO, SHA, mode, dry_run, "1", deadline)
         return printed
 
     def posted(self, api):
@@ -1130,8 +1139,9 @@ rook_version: 1.20.10
         self.assertIn("**Approvable**: no:", body)
         self.assertIn("pending (Phase 2; reviewer not deployed)", body)
 
-    def test_non_renovate_is_rated_by_paths_only(self):
-        # A spoofed low update table must not decide the floor.
+    def test_non_renovate_is_rated_on_paths_and_diff(self):
+        # A spoofed low update table must not decide the floor; paths and the
+        # diff still can (scripts/ is high, and this diff is more than a version).
         body = table("| velero/velero | patch | `v1.18.4` → `v1.18.5` |")
         files = ["scripts/renovate_review.py"]
         diff = diff_of(files[0], ("    x = 1", "    x = 2"))
@@ -1173,6 +1183,79 @@ rook_version: 1.20.10
         comment = self.comments(api)[0][2]["body"]
         self.assertIn("**Approvable**: no: rating is medium", comment)
         self.assertIn("pending (Phase 2; reviewer not deployed)", comment)
+
+
+    def test_ignores_another_users_marker_comment(self):
+        foreign = {
+            "id": 99,
+            "user": {"login": "svc_grokbot"},
+            "body": f"{rr.MARKER} sha={SHA} run=old -->\n### Review: LOW\n",
+        }
+        api = self.api(comments=[foreign])
+        self.run_review(api)
+        patches = [c for c in api.calls if c[0] == "PATCH" and str(c[1]).startswith("/issues/comments/")]
+        self.assertFalse(patches)
+        posts = [c for c in api.calls if c[0] == "POST" and c[1] == "/issues/1/comments"]
+        self.assertEqual(len(posts), 1)
+        self.assertIn("This is the current review.", posts[0][2]["body"])
+
+    def test_skips_approve_when_deadline_is_near(self):
+        api = self.api()
+        printed = self.run_review(api, deadline=0.0)  # already expired
+        self.assertTrue(self.comments(api))
+        self.assertFalse(self.posted(api))
+        self.assertTrue(any("skipped approve" in str(c) for c in printed.call_args_list))
+
+    def test_approves_when_deadline_has_reserve_left(self):
+        import time
+        api = self.api()
+        self.run_review(api, deadline=time.monotonic() + rr.APPROVE_RESERVE_SECONDS + 60)
+        self.assertTrue(self.posted(api))
+        self.assertTrue(self.comments(api))
+
+
+class Sweep(unittest.TestCase):
+    def test_main_isolates_per_pr_exceptions(self):
+        import io
+        import os
+        from contextlib import redirect_stdout, redirect_stderr
+
+        seen: list[int] = []
+
+        class Api:
+            def whoami(self):
+                return "svc_approver"
+
+        human = pr(number=3, user={"login": "bmilco"},
+                   head={"ref": "codebot/x", "sha": SHA, "repo": {"full_name": REPO}})
+        first, second = pr(), human
+
+        def fake_review(api, pr_obj, repo, sha, mode, dry_run, run_id, deadline=None):
+            seen.append(int(pr_obj["number"]))
+            if pr_obj["number"] == 1:
+                raise RuntimeError("boom <script>\x07 " + "A" * 300)
+            return None
+
+        def fake_targets(api, pr_arg, sha_arg, event):
+            # Human first so order_prs is what puts Renovate ahead.
+            return [second, first], None
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"REVIEW_MODE": "comment", "GITEA_TOKEN_BOT": "t"}, clear=True), \
+             mock.patch.object(rr, "Gitea", lambda *a, **k: Api()), \
+             mock.patch.object(rr, "targets", fake_targets), \
+             mock.patch.object(rr, "review", fake_review), \
+             redirect_stdout(out), redirect_stderr(err):
+            rc = rr.main(["--mode", "comment"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(seen, [1, 3])  # Renovate first, then the second PR still ran
+        self.assertIn("#1", err.getvalue())
+        self.assertIn("RuntimeError", err.getvalue())
+        self.assertIn("boom script", err.getvalue())
+        self.assertNotIn("<script>", err.getvalue())
+        self.assertNotIn("\x07", err.getvalue())
+        err_line = next(l for l in err.getvalue().splitlines() if l.startswith("#1 "))
+        self.assertLessEqual(len(err_line), len("#1 ") + 200)
 
 
 class ApproverManifests(unittest.TestCase):

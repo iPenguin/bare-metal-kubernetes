@@ -198,10 +198,16 @@ token from OpenBao `kv/apps/renovate-approver/gitea-token`, key `token`, as
 `GITEA_TOKEN_BOT`. It sweeps every open PR and posts or updates one sticky
 comment (`<!-- grokbot-review sha=... -->`) even when the approve gate fails
 (red CI, bot-touched, or not a Renovate PR). Unchanged comments are left
-alone. Quoted text can't @mention or link. The comment shows the
+alone. The comment states that it is the current review and that older
+`svc_grokbot` review comments are superseded; those older comments are not
+deleted. Quoted text can't @mention or link. The comment shows the
 deterministic rating, CI statuses, commit authors, `Approvable: yes` or
 `no: <reasons>`, and a **Security review** section reserved for Phase 2
 (`not run (low)` or `pending (Phase 2; reviewer not deployed)`).
+The CronJob processes Renovate PRs first. Approval is skipped (the comment
+is still posted) when fewer than 30 seconds remain in the job budget
+(`APPROVE_BUDGET_SECONDS`, which must match `activeDeadlineSeconds`,
+default 180). A failure on one PR is logged and the sweep continues.
 
 The Gitea team is Approvers, with access only on `bare-metal-kubernetes`;
 `svc_approver` is its only member and it is on master's approvals whitelist
@@ -218,7 +224,7 @@ issues, which is enough to comment on any PR in this repo.
   SHA, started by `svc_renovate`, and every job of that run needs a status
   (a status posted through the API doesn't count). Files, commits and diffs
   are read for that SHA. Label `bot/skip` skips approval. Non-Renovate PRs
-  are rated by paths only and marked `not a Renovate PR; never auto-approved`.
+  are rated on paths and the diff, and marked `not a Renovate PR; never auto-approved`.
 - Rating: decided from each commit's diff. The highest match wins, and
   anything not known to be low is at least medium. On Renovate PRs every
   changed line must differ only in versions or digests, and the diff's
@@ -255,8 +261,10 @@ issues, which is enough to comment on any PR in this repo.
   never approved).
 - Kill switch: set `suspend: true` on the CronJob in git (not with kubectl),
   or set the CronJob's `REVIEW_MODE` env to `off`. The Actions comment
-  workflow (`.gitea/workflows/renovate-review.yaml`) and its
-  `SVC_GROKBOT_TOKEN` / repo `REVIEW_MODE` variable are retired.
+  workflow (`.gitea/workflows/renovate-review.yaml`) is retired. After this
+  change is live, delete the unused repo Actions secret `SVC_GROKBOT_TOKEN`
+  (if nothing else uses it) and the unused repo Actions variable
+  `REVIEW_MODE`. Do not record secret values in git.
 - Local dry run (prints the would-be comments, posts nothing):
   `python3 scripts/renovate_review.py --dry-run --token-file <read-only token file>`.
   Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.

@@ -51,6 +51,9 @@ spec:
                   value: /tmp
                 - name: REVIEW_MODE
                   value: approve
+                # Must match spec.jobTemplate.spec.activeDeadlineSeconds.
+                - name: APPROVE_BUDGET_SECONDS
+                  value: "180"
                 - name: GITHUB_SERVER_URL
                   value: https://git.clt.milco.casa
                 - name: GITHUB_REPOSITORY
