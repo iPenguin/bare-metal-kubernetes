@@ -214,9 +214,29 @@ continues.
 Medium and high PRs are sent to the reviewer Deployment in the same
 namespace (`POST /review`, later `GET /result`). The reviewer runs
 `agent -p --mode ask` and holds only `CURSOR_API_KEY` (no Gitea token).
-Reviewer output is schema-checked, passed through `clean()` and `inert()`,
-size-capped, and never used for approval. If the reviewer is down the
-comment says `unavailable` and the rating and approvals are unchanged.
+Each job writes the official CLI schema (`version: 1`, `editor.vimMode:
+false`, `sandbox.readBoundary: workspace`, and the Read allow/deny list)
+to a per-job HOME under `/work` (denied to the agent) and a
+permissions-only `.cursor/cli.json` in the workspace under `/tmp`. There
+is no committed `cli-config.json` or ConfigMap for it. Stance and
+message fields are capped at 160 characters and findings at 8. The
+reviewer rejects a result if, after stripping everything except
+`[A-Za-z0-9]`, any 8-character window of the API key (with the `crsr_`
+prefix dropped), the reverse of that, or a substring of the key's hex or
+base64 encodings (all three base64 alignments) appears in stdout+stderr
+or in `json.dumps` of the parsed findings. The approver joins every
+field, normalises the same way, and rejects a 40+ alphanumeric run that
+contains 8 or more digits, or a key-like prefix anchored at a
+non-alphanumeric boundary (so words such as `network-policy` and
+`automountServiceAccountToken` still pass). Approval-like phrases
+including approve, approval, approves, LGTM, safe/OK to merge, and
+"no issues" are redacted. Findings are fenced after they are capped, so
+the closing fence always survives the 1500-character comment budget.
+Reviewer output is also passed through `clean()` and `inert()` and is
+never used for approval. If the reviewer is down the comment says
+`unavailable` and the rating and approvals are unchanged. The job store
+evicts the oldest finished job when it would otherwise exceed 200
+entries.
 
 The Gitea team is Approvers, with access only on `bare-metal-kubernetes`;
 `svc_approver` is its only member and it is on master's approvals whitelist

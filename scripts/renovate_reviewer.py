@@ -8,6 +8,7 @@ the approver sanitizes again and never uses it for approval.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -16,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections import deque
+from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -37,11 +38,15 @@ SEVERITIES = ("info", "low", "medium", "high", "critical")
 # The exact CLI id is unverified until `agent models` is run with the key.
 DEFAULT_MODEL = "grok-4.5"
 AGENT = os.environ.get("CURSOR_AGENT_BIN", "agent")
-CONFIG_SRC = Path(os.environ.get("CURSOR_CLI_CONFIG", "/etc/cursor-reviewer/cli-config.json"))
+KEY_WINDOW = 8
+# Documented Cursor API key prefix is crsr_ (cursor.com/docs/api).
+# Compared after non-alphanumerics are stripped, so the underscore is gone.
+KEY_PREFIXES = ("crsr",)
 
 _lock = threading.Lock()
-# sha -> {diff_hash, status, result, error}
-_jobs: dict[str, dict] = {}
+# sha -> {diff_hash, status, result, error}; insertion order is used to
+# evict the oldest finished job when the store is at cap.
+_jobs: OrderedDict[str, dict] = OrderedDict()
 _queue: deque[dict] = deque()
 _busy = False
 
@@ -174,20 +179,20 @@ def extract_review(obj: object) -> dict | None:
     if not isinstance(findings_in, list):
         return None
     findings = []
-    for item in findings_in[:20]:
+    for item in findings_in[:8]:
         if not isinstance(item, dict):
             continue
         findings.append({
             "file": str(item.get("file") or "")[:200],
             "line": item.get("line") if isinstance(item.get("line"), int) else 0,
             "severity": str(item.get("severity") or sev).strip().lower()[:20],
-            "message": str(item.get("message") or "")[:500],
+            "message": str(item.get("message") or "")[:160],
         })
-    stance = str(obj.get("stance") or "")[:500]
+    stance = str(obj.get("stance") or "")[:160]
     return {"severity": sev, "findings": findings, "stance": stance}
 
 
-def write_workspace(root: Path, req: dict) -> None:
+def write_workspace(root: Path, req: dict, home: Path | None = None) -> None:
     (root / "pr-diff.txt").write_text(req["diff"][:MAX_DIFF], encoding="utf-8")
     (root / "paths.txt").write_text("\n".join(req["files"]), encoding="utf-8")
     (root / "rating.txt").write_text(
@@ -195,7 +200,8 @@ def write_workspace(root: Path, req: dict) -> None:
     )
     rubric = root / ".cursor"
     rubric.mkdir(parents=True, exist_ok=True)
-    (rubric / "cli.json").write_text(cli_config(root), encoding="utf-8")
+    # Project-level cli.json can only hold permissions (official CLI docs).
+    (rubric / "cli.json").write_text(cli_config(root, home=home), encoding="utf-8")
     (root / "RUBRIC.md").write_text(
         "Review this pull request for security issues only.\n"
         "Reason from the diff and path list. Do not assume missing\n"
@@ -228,38 +234,155 @@ def allow_reads(workspace: Path | None = None) -> list[str]:
     return tokens
 
 
-def deny_reads() -> list[str]:
-    home = "/" + "home" + "/**"
-    return [f"Read({p})" for p in (*DENIED_READS, home)]
+def deny_reads(home: Path | None = None) -> list[str]:
+    typographic = "/" + "home" + "/**"
+    paths: list[str] = [*DENIED_READS, typographic]
+    if home is not None:
+        paths.append(str(Path(home).resolve()) + "/**")
+    return [f"Read({p})" for p in paths]
 
 
-def cli_permissions(workspace: Path | None = None) -> dict:
+def cli_permissions(workspace: Path | None = None, home: Path | None = None) -> dict:
     return {
-        "permissions": {
-            "allow": allow_reads(workspace),
-            "deny": ["Shell(*)", "Write(*)", "WebFetch(*)", "Mcp(*:*)", *deny_reads()],
-        }
+        "allow": allow_reads(workspace),
+        "deny": ["Shell(*)", "Write(*)", "WebFetch(*)", "Mcp(*:*)", *deny_reads(home)],
     }
 
 
-def cli_config(workspace: Path | None = None) -> str:
-    return json.dumps(cli_permissions(workspace), indent=2) + "\n"
+def cli_config(workspace: Path | None = None, home: Path | None = None,
+               *, global_config: bool = False) -> str:
+    """Project cli.json is permissions only. The HOME cli-config.json is the
+    full schema (version, editor.vimMode, sandbox.readBoundary) so the CLI
+    does not self-repair the file and drop the deny list.
+    Official schema: cursor.com/docs/cli/reference/configuration
+    """
+    payload: dict = {"permissions": cli_permissions(workspace, home)}
+    if global_config:
+        payload = {
+            "version": 1,
+            "editor": {"vimMode": False},
+            "sandbox": {"readBoundary": "workspace"},
+            **payload,
+        }
+    return json.dumps(payload, indent=2) + "\n"
 
 
-def default_cli_config() -> str:
-    """Static allow/deny used when no per-job workspace is known yet."""
-    return cli_config(None)
+def alnum(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "", text or "")
+
+
+def _key_body(key: str) -> str:
+    body = alnum(key)
+    lower = body.lower()
+    for prefix in KEY_PREFIXES:
+        if lower.startswith(prefix):
+            return body[len(prefix):]
+    return body
+
+
+def _windows(text: str, size: int = KEY_WINDOW) -> list[str]:
+    if len(text) < size:
+        return []
+    return [text[i:i + size] for i in range(len(text) - size + 1)]
+
+
+def _b64_aligned(data: bytes) -> list[str]:
+    # 0/1/2 prefix bytes cover every base64 alignment. Skip characters that
+    # encode only the prefix (1 byte -> 2 chars, 2 bytes -> 3 chars).
+    skip = (0, 2, 3)
+    out: list[str] = []
+    for pad, drop in enumerate(skip):
+        prefix = b"A" * pad
+        for encode in (base64.b64encode, base64.urlsafe_b64encode):
+            out.append(encode(prefix + data).decode("ascii").rstrip("=")[drop:])
+    return out
+
+
+def _key_needles(key: str) -> list[str]:
+    needles: list[str] = []
+    body = _key_body(key)
+    for text in (body, body[::-1]):
+        needles.extend(_windows(text))
+    for data in (key.encode("utf-8"), body.encode("utf-8")):
+        for hx in (data.hex(), data.hex().upper()):
+            needles.extend(_windows(hx))
+            needles.extend(_windows(hx[::-1]))
+        for enc in _b64_aligned(data):
+            compact = alnum(enc)
+            needles.extend(_windows(compact))
+            needles.extend(_windows(compact[::-1]))
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for n in needles:
+        if len(n) >= KEY_WINDOW and n not in seen:
+            seen.add(n)
+            uniq.append(n)
+    return uniq
+
+
+def review_blobs(found: dict) -> list[str]:
+    """Rejoin field groups so a key spread across findings is visible.
+
+    Joining every field together is not enough: file and severity values
+    sit between messages and would break a 3-char-per-finding split.
+    """
+    msgs: list[str] = []
+    files: list[str] = []
+    sevs: list[str] = []
+    parts = [str(found.get("severity") or ""), str(found.get("stance") or "")]
+    for item in found.get("findings") or []:
+        if not isinstance(item, dict):
+            parts.append(str(item))
+            continue
+        f = str(item.get("file") or "")
+        s = str(item.get("severity") or "")
+        m = str(item.get("message") or "")
+        files.append(f)
+        sevs.append(s)
+        msgs.append(m)
+        parts.extend([f, s, m])
+    return [
+        "".join(parts),
+        "".join(msgs),
+        "".join(files),
+        "".join(sevs),
+        str(found.get("stance") or ""),
+    ]
+
+
+def output_leaks_review(raw: str, found: dict | None, key: str) -> bool:
+    texts = [raw]
+    if found is not None:
+        texts.append(json.dumps(found))
+        texts.extend(review_blobs(found))
+    return any(output_leaks_key(t, key) for t in texts)
 
 
 def output_leaks_key(raw: str, key: str) -> bool:
-    """True if the key or any 12+ character substring of it appears in raw output."""
+    """True if a normalised 8-char window of the key (prefix dropped),
+    its reverse, or a substring of its hex/base64 encodings appears in raw.
+    raw is stripped to [A-Za-z0-9] first so spaces, dashes, and dots do not
+    hide the secret.
+    """
     if not key or not raw:
         return False
-    if key in raw:
-        return True
-    if len(key) < 12:
+    hay = alnum(raw)
+    if not hay:
         return False
-    return any(key[i:i + 12] in raw for i in range(len(key) - 11))
+    return any(n in hay for n in _key_needles(key))
+
+
+def home_directory() -> tempfile.TemporaryDirectory:
+    """Per-job HOME outside the workspace, under /work when that mount exists.
+
+    /work/** is in the deny list, so the agent cannot read a session token
+    from HOME/.cursor. Tests fall back to a generic temp dir still outside
+    the workspace.
+    """
+    work = Path("/work")
+    if work.is_dir() and os.access(work, os.W_OK):
+        return tempfile.TemporaryDirectory(prefix="home-", dir=str(work))
+    return tempfile.TemporaryDirectory(prefix="review-home-")
 
 
 def agent_env(home: Path) -> dict[str, str]:
@@ -279,15 +402,14 @@ def agent_env(home: Path) -> dict[str, str]:
 def run_agent(req: dict) -> dict:
     model = (os.environ.get("CURSOR_MODEL") or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     key = (os.environ.get("CURSOR_API_KEY") or "").strip()
-    with tempfile.TemporaryDirectory(prefix="review-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="review-") as tmp, home_directory() as home_tmp:
         root = Path(tmp)
-        write_workspace(root, req)
-        home = root / "home"
-        home.mkdir()
+        home = Path(home_tmp)
+        write_workspace(root, req, home=home)
         cursor = home / ".cursor"
-        cursor.mkdir()
+        cursor.mkdir(parents=True, exist_ok=True)
         (cursor / "cli-config.json").write_text(
-            (root / ".cursor" / "cli.json").read_text(encoding="utf-8"), encoding="utf-8"
+            cli_config(root, home=home, global_config=True), encoding="utf-8"
         )
         prompt = (
             "Read RUBRIC.md, paths.txt, rating.txt and pr-diff.txt in this "
@@ -323,9 +445,18 @@ def run_agent(req: dict) -> dict:
         found = parse_agent_output(stdout)
         if not found:
             raise RuntimeError("cursor cli returned no schema-valid review")
-        if output_leaks_key(json.dumps(found), key):
+        if output_leaks_review(raw, found, key):
             raise RuntimeError("review output leaked a credential")
         return found
+
+
+def evict_oldest_finished_locked() -> bool:
+    """Drop the oldest finished job. Caller must hold _lock."""
+    for sha, job in list(_jobs.items()):
+        if job.get("status") in ("ok", "failed"):
+            del _jobs[sha]
+            return True
+    return False
 
 
 def start_job(req: dict) -> str:
@@ -336,10 +467,12 @@ def start_job(req: dict) -> str:
         if current and current.get("diff_hash") == dh and current.get("status") in ("pending", "ok"):
             return current["status"]
         if sha not in _jobs and len(_jobs) >= MAX_JOBS:
-            raise ReviewerBusy("too many jobs")
+            if not evict_oldest_finished_locked():
+                raise ReviewerBusy("too many jobs")
         if _busy and len(_queue) >= MAX_QUEUE:
             raise ReviewerBusy("queue full")
         _jobs[sha] = {"diff_hash": dh, "status": "pending", "result": None, "error": ""}
+        _jobs.move_to_end(sha)
         if _busy:
             _queue.append(req)
             return "pending"
@@ -367,6 +500,7 @@ def _run_job(req: dict) -> None:
     nxt = None
     with _lock:
         _jobs[sha] = {"diff_hash": dh, "status": status, "result": result, "error": error}
+        _jobs.move_to_end(sha)
         if _queue:
             nxt = _queue.popleft()
         else:

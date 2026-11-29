@@ -769,18 +769,48 @@ def _reviewer_http(method: str, url: str, payload: dict | None = None, timeout: 
 
 
 # Documented Cursor API key prefix is crsr_ (cursor.com/docs/api). Also
-# catch generic key-like prefixes. A 24+ run of [A-Za-z0-9_] is treated as
-# a secret fragment. The whole result is rejected if any field matches.
-KEYISH_PREFIX = re.compile(r"(?i)(crsr_|sk-|key_|xai-|ak-|rk-|api[_-]?key)")
-LONG_TOKEN = re.compile(r"[A-Za-z0-9_]{24,}")
+# catch generic key-like prefixes, anchored so rk-/sk- cannot match inside
+# words like network-policy or disk-pressure. A 24-char alnum run is not
+# used (it rejected automountServiceAccountToken). After stripping
+# non-alphanumerics across all fields joined together, a 40+ alnum run
+# that contains 8+ digits is treated as a secret fragment.
+KEYISH_PREFIX = re.compile(
+    r"(?i)(?<![A-Za-z0-9])(crsr_|sk-|key_|xai-|ak-|rk-|api[_-]?key)"
+)
+DIGIT_HEAVY = re.compile(r"[A-Za-z0-9]{40,}")
 APPROVAL_PHRASE = re.compile(
-    r"(?i)\b(approvable|safe[- ]to[- ]merge|approved|approve|lgtm)\b"
+    r"(?i)\b(approvable|approves|approval|safe[- ]to[- ]merge|ok[- ]to[- ]merge|"
+    r"approved|approve|lgtm|no[- ]issues)\b"
 )
 SECURITY_HEADING = "Security review (advisory, LLM output, untrusted, not a gate)"
 
 
+def alnum(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "", text or "")
+
+
 def looks_like_secret(text: str) -> bool:
-    return bool(KEYISH_PREFIX.search(text) or LONG_TOKEN.search(text))
+    if KEYISH_PREFIX.search(text):
+        return True
+    for match in DIGIT_HEAVY.finditer(alnum(text)):
+        if sum(ch.isdigit() for ch in match.group()) >= 8:
+            return True
+    return False
+
+
+def result_looks_like_secret(result: dict) -> bool:
+    fields = _security_fields(result)
+    if any(looks_like_secret(f) for f in fields):
+        return True
+    messages, files = [], []
+    for item in result.get("findings") or []:
+        if isinstance(item, dict):
+            messages.append(str(item.get("message") or ""))
+            files.append(str(item.get("file") or ""))
+    for blob in (fields, messages, files, [str(result.get("stance") or "")]):
+        if looks_like_secret("\n".join(blob)):
+            return True
+    return False
 
 
 def redact_approval_phrases(text: str) -> str:
@@ -802,7 +832,11 @@ def _security_fields(result: dict) -> list[str]:
 
 def sanitize_security(result: dict) -> dict | None:
     """Schema-check reviewer output. Nothing here is trusted or used to approve."""
-    if any(looks_like_secret(f) for f in _security_fields(result)):
+    # Prefixes are checked per field (joining without a separator would
+    # glue "low" + "sk-..." into "lowsk-..." and defeat the lookbehind).
+    # Digit-heavy and split-key checks run on all fields joined, after
+    # non-alphanumerics are stripped.
+    if result_looks_like_secret(result):
         return None
     sev = str(result.get("severity") or "").strip().lower()
     if sev not in ("info", "low", "medium", "high", "critical"):
@@ -811,7 +845,7 @@ def sanitize_security(result: dict) -> dict | None:
     if not isinstance(findings_in, list):
         return None
     findings = []
-    for item in findings_in[:20]:
+    for item in findings_in[:8]:
         if not isinstance(item, dict):
             continue
         line = item.get("line") if isinstance(item.get("line"), int) else 0
@@ -819,12 +853,13 @@ def sanitize_security(result: dict) -> dict | None:
             "file": clean(item.get("file") or "", 120),
             "line": line if 0 <= line <= 1_000_000 else 0,
             "severity": clean(item.get("severity") or sev, 20),
-            "message": inert(clean(CONTROL.sub("", redact_approval_phrases(str(item.get("message") or ""))), 200)),
+            "message": inert(clean(CONTROL.sub("", redact_approval_phrases(str(item.get("message") or ""))), 160)),
         })
-    stance = inert(clean(CONTROL.sub("", redact_approval_phrases(str(result.get("stance") or ""))), 200))
-    if any(looks_like_secret(f) for f in _security_fields({"severity": sev, "stance": stance, "findings": findings})):
+    stance = inert(clean(CONTROL.sub("", redact_approval_phrases(str(result.get("stance") or ""))), 160))
+    cleaned = {"severity": sev, "stance": stance, "findings": findings}
+    if result_looks_like_secret(cleaned):
         return None
-    return {"severity": sev, "findings": findings, "stance": stance}
+    return cleaned
 
 
 def fence(text: str) -> str:
@@ -835,16 +870,28 @@ def fence(text: str) -> str:
 
 
 def format_security(result: dict) -> str:
+    # Cap the findings body before fencing so the closing fence is never
+    # sliced off by the 1500-character limit.
     lines = [result["severity"]]
     if result.get("stance"):
         lines.append(result["stance"])
+    header = "\n".join(lines)
     body = [f"- {f['severity']}: {f['file']}" + (f":{f['line']}" if f.get("line") else "") +
             (f" {f['message']}" if f.get("message") else "")
             for f in result.get("findings") or []]
-    if body:
-        lines.append(fence("\n".join(body)))
-    text = "\n".join(lines)
-    return text[:1500] if text else "review failed"
+    if not body:
+        return header[:1500] if header else "review failed"
+    inner = "\n".join(body)
+
+    def packaged(text: str) -> str:
+        return header + "\n" + fence(text)
+
+    while inner and len(packaged(inner)) > 1500:
+        inner = inner[:max(0, len(inner) - 32)].rstrip()
+    if not inner:
+        return header[:1500]
+    text = packaged(inner)
+    return text if len(text) <= 1500 else header[:1500]
 
 
 def fetch_security_review(level: int, number: int, sha: str, diff: str, files: list[str],

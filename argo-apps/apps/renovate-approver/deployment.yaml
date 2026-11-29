@@ -49,8 +49,6 @@ spec:
               value: /work
             - name: TMPDIR
               value: /tmp
-            - name: CURSOR_CLI_CONFIG
-              value: /config/cli-config.json
             # Exact CLI model id is unverified; override after `agent models`.
             - name: CURSOR_MODEL
               value: grok-4.5
@@ -97,9 +95,6 @@ spec:
             - name: script
               mountPath: /scripts
               readOnly: true
-            - name: cli-config
-              mountPath: /config
-              readOnly: true
             - name: work
               mountPath: /work
             - name: tmp
@@ -108,9 +103,6 @@ spec:
         - name: script
           configMap:
             name: renovate-reviewer-script
-        - name: cli-config
-          configMap:
-            name: renovate-reviewer-cli-config
         - name: work
           emptyDir:
             sizeLimit: 256Mi
