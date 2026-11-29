@@ -95,7 +95,17 @@
         "!rook-ceph",
         "!cilium"
       ],
-      "groupName": "Version pins"
+      "groupName": "Version pins",
+      "matchFileNames": [
+        "!.gitea/workflows/**"
+      ]
+    },
+    {
+      "description": "Workflow tool pins stay in their own PR, separate from versions.yaml helm; sha256 is updated by hand",
+      "matchFileNames": [
+        ".gitea/workflows/**"
+      ],
+      "groupName": "CI tool pins"
     },
     {
       "description": "Gitea runner images go with the other Argo CD app images",

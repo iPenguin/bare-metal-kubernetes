@@ -1,10 +1,13 @@
 """Tests for validate_argo_apps.py: python3 -m unittest discover -s scripts -p 'test_*.py'"""
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import yaml
 
 import validate_argo_apps as v
 
@@ -28,11 +31,39 @@ APPSET = {
     },
 }
 
+GITEA_HTTP = """
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitea-http
+spec:
+  type: LoadBalancer
+  ports:
+  - name: http
+    port: 3000
+    targetPort:
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: other
+spec:
+  type: ClusterIP
+"""
+
 
 class SubstTests(unittest.TestCase):
     def test_known_and_placeholder_values(self):
-        out = v.subst("{{ .a.b }}-{{.ipv4_address}}-{{ .ipv6_address }}-{{ .other }}", {"a": {"b": "x"}})
-        self.assertEqual(out, "x-192.0.2.10-2001:db8::10-placeholder")
+        out = v.subst(
+            "{{ .a.b }}-{{.ipv4_address}}-{{ .ipv6_address }}-{{ .secondary_ipv4 }}-{{ .secondary_ipv6 }}",
+            {"a": {"b": "x"}},
+        )
+        self.assertEqual(out, "x-192.0.2.10-2001:db8::10-192.0.2.11-2001:db8::11")
+
+    def test_unknown_key_fails(self):
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.subst("{{ .other }}", {})
+        self.assertIn("other", str(ctx.exception))
 
     def test_walks_containers_and_keeps_non_strings(self):
         self.assertEqual(v.subst({"k": ["{{ .a }}", 3]}, {"a": "z"}), {"k": ["z", 3]})
@@ -57,6 +88,28 @@ class ParamSetTests(unittest.TestCase):
     def test_other_generators_give_one_empty_set(self):
         self.assertEqual(v.param_sets([{"clusters": {}}], Path(".")), [{}])
 
+    def test_matrix_is_cartesian_product_with_plugin_placeholders(self):
+        sets = v.param_sets([{
+            "matrix": {"generators": [
+                {"list": {"elements": [{"host": "traefik"}, {"host": "other"}]}},
+                {"plugin": {"configMapRef": {"name": "dig"}}},
+            ]},
+        }], Path("."))
+        self.assertEqual([s["host"] for s in sets], ["traefik", "other"])
+        for s in sets:
+            self.assertEqual(s["ipv4_address"], "192.0.2.10")
+            self.assertEqual(s["secondary_ipv6"], "2001:db8::11")
+
+    def test_unexpandable_matrix_child_fails(self):
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.param_sets([{
+                "matrix": {"generators": [
+                    {"scmProvider": {"owner": "homelab"}},
+                    {"list": {"elements": [{"a": 1}]}},
+                ]},
+            }], Path("."))
+        self.assertIn("scmProvider", str(ctx.exception))
+
 
 class AppsetTests(unittest.TestCase):
     def test_expands_template(self):
@@ -64,6 +117,12 @@ class AppsetTests(unittest.TestCase):
         self.assertEqual((app.name, app.namespace), ("demo-prod", "demo"))
         self.assertIn("192.0.2.10", app.sources[0].helm["values"])
         self.assertEqual(app.sources[1].ref, "valuesSrc")
+
+    def test_typoed_param_fails(self):
+        doc = {"metadata": {"name": "x"}, "spec": {"template": {"metadata": {"name": "{{ .clustre }}"}}}}
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.apps_from_appset(doc, "x.yaml")
+        self.assertIn("clustre", str(ctx.exception))
 
     def test_unrenderable_template_fails(self):
         doc = {"metadata": {"name": "x"}, "spec": {"template": {"metadata": {"name": "{{ .a | lower }}"}}}}
@@ -104,6 +163,20 @@ class HelmTests(unittest.TestCase):
         with self.assertRaises(v.ValidationError):
             v.helm_command(app, app.sources[0], "1.36.6", [], [])
 
+    def test_rejects_dash_or_whitespace_tokens(self):
+        with self.assertRaises(v.ValidationError):
+            v.require_safe_token("chart", "-evil")
+        with self.assertRaises(v.ValidationError):
+            v.require_safe_token("chart", "foo bar")
+        self.assertEqual(v.require_safe_token("chart", "gitea"), "gitea")
+        for raw in (
+            {"repoURL": "https://ok.example", "chart": "-x", "targetRevision": "1"},
+            {"repoURL": "https://ok.example", "chart": "x", "targetRevision": "1 2"},
+            {"repoURL": "https://ok.example/evil repo", "chart": "x", "targetRevision": "1"},
+        ):
+            with self.assertRaises(v.ValidationError):
+                v.to_source(raw)
+
     def test_value_files_resolve_into_repo_and_missing_fails(self):
         app = self.app()
         with tempfile.TemporaryDirectory() as t:
@@ -116,6 +189,25 @@ class HelmTests(unittest.TestCase):
         self.assertEqual(len(files), 2)
         self.assertTrue(files[0].endswith("argo-apps/apps/demo/values.yaml"))
         self.assertTrue(files[1].endswith("demo-prod-inline-values.yaml"))
+
+    def test_value_files_reject_escape_and_absolute(self):
+        app = self.app()
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t) / "repo"
+            root.mkdir()
+            (root / "argo-apps/apps/demo").mkdir(parents=True)
+            (root / "argo-apps/apps/demo/values.yaml").write_text("a: 1\n")
+            outside = Path(t) / "outside.yaml"
+            outside.write_text("x: 1\n")
+            src = app.sources[0]
+            src.helm = {"valueFiles": ["$valuesSrc/../outside.yaml"]}
+            with self.assertRaises(v.ValidationError) as ctx:
+                v.value_files(app, src, root, root)
+            self.assertIn("escapes", str(ctx.exception))
+            src.helm = {"valueFiles": [str(outside)]}
+            with self.assertRaises(v.ValidationError) as ctx:
+                v.value_files(app, src, root, root)
+            self.assertRegex(str(ctx.exception), "absolute|escapes")
 
 
 class RenderTests(unittest.TestCase):
@@ -145,25 +237,44 @@ class RenderTests(unittest.TestCase):
         with self.assertRaises(v.ValidationError):
             v.kustomize_build(Path("."), v.Source(kustomize={"images": []}), Path("."), "l")
 
-    def test_known_invalid_resource_is_dropped(self):
-        text = "kind: Service\nmetadata:\n  name: gitea-http\n---\nkind: Service\nmetadata:\n  name: other\n"
-        out = v.drop_known_invalid("gitea", text)
-        self.assertNotIn("gitea-http", out)
-        self.assertIn("other", out)
-        self.assertIn("gitea-http", v.drop_known_invalid("other-app", text))
+    def test_gitea_http_empty_targetport_is_patched_and_kept(self):
+        out = v.patch_known_invalid("gitea", GITEA_HTTP)
+        docs = [d for d in yaml.safe_load_all(out) if d]
+        http = next(d for d in docs if d["metadata"]["name"] == "gitea-http")
+        self.assertEqual(http["spec"]["type"], "LoadBalancer")
+        self.assertEqual(http["spec"]["ports"][0]["targetPort"], 3000)
+        self.assertEqual(http["spec"]["ports"][0]["port"], 3000)
+        self.assertTrue(any(d["metadata"]["name"] == "other" for d in docs))
+        untouched = [d for d in yaml.safe_load_all(v.patch_known_invalid("other-app", GITEA_HTTP)) if d]
+        self.assertIsNone(untouched[0]["spec"]["ports"][0]["targetPort"])
+
+
+class ToolEnvTests(unittest.TestCase):
+    def test_env_is_minimal(self):
+        os.environ["VALIDATE_ARGO_SENTINEL"] = "1"
+        with tempfile.TemporaryDirectory() as t:
+            env = v.tool_env(Path(t))
+        self.assertNotIn("VALIDATE_ARGO_SENTINEL", env)
+        self.assertEqual(set(env), {"PATH", "HOME", "HELM_CACHE_HOME", "HELM_CONFIG_HOME", "HELM_DATA_HOME"})
+        self.assertEqual(env["PATH"], os.environ["PATH"])
 
 
 class KubeconformTests(unittest.TestCase):
     def test_flags(self):
-        strict = v.kubeconform_command("1.36.6", True)
+        cache = Path("/tmp/kc-cache")
+        strict = v.kubeconform_command("1.36.6", True, cache)
         self.assertIn("-strict", strict)
         self.assertNotIn("-strict", v.kubeconform_command("1.36.6", False))
         self.assertEqual(strict[strict.index("-skip") + 1], ",".join(sorted(v.SKIP_KINDS)))
         self.assertTrue(any(v.CRD_CATALOG_REF in a for a in strict))
+        self.assertTrue(any(v.K8S_SCHEMA_REF in a for a in strict))
+        self.assertNotIn("default", strict)
+        self.assertEqual(strict[strict.index("-cache") + 1], str(cache))
 
     def test_every_exclusion_has_a_reason(self):
         for table in (v.SKIP_KINDS, v.SKIPPED_APPSETS, v.KNOWN_INVALID):
             self.assertTrue(all(table.values()))
+        self.assertEqual(set(v.PATCHERS), set(v.KNOWN_INVALID))
 
     def test_failed_tool_raises(self):
         with self.assertRaises(v.ValidationError):
