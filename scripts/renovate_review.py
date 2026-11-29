@@ -772,9 +772,11 @@ def _reviewer_http(method: str, url: str, payload: dict | None = None, timeout: 
 # catch generic key-like prefixes, anchored so rk-/sk- cannot match inside
 # words like network-policy or disk-pressure. Digit-heavy tokens are
 # checked per whitespace-separated token after punctuation is stripped:
-# 24+ alphanumerics with at least 6 letters and 6 digits. Joining every
-# field and stripping punctuation first rejected ordinary review text
-# (version bumps, ports, short paths).
+# 24+ alphanumerics with at least 6 letters and 6 digits. All-hex 40-char
+# git SHAs and 64-char sha256 digests (bare or in an image@sha256: ref)
+# are replaced with "<digest>" first, so digest-bump reviews are not
+# rejected. Joining every field and stripping punctuation first rejected
+# ordinary review text (version bumps, ports, short paths).
 KEYISH_PREFIX = re.compile(
     r"(?i)(?<![A-Za-z0-9])(crsr_|sk-|key_|xai-|ak-|rk-|api[_-]?key)"
 )
@@ -783,15 +785,21 @@ APPROVAL_PHRASE = re.compile(
     r"approved|approve|lgtm|no[- ]issues)\b"
 )
 SECURITY_HEADING = "Security review (advisory, LLM output, untrusted, not a gate)"
+# Applied before punctuation is stripped so image@sha256:<hex> matches.
+DIGEST_RE = re.compile(r"(?i)\b(?:sha256:)?[0-9a-f]{40}(?:[0-9a-f]{24})?\b")
 
 
 def alnum(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "", text or "")
 
 
+def mask_digests(text: str) -> str:
+    return DIGEST_RE.sub("<digest>", text or "")
+
+
 def token_looks_like_secret(text: str) -> bool:
     """True if any whitespace-separated token is 24+ alnum with 6+ letters and 6+ digits."""
-    for token in (text or "").split():
+    for token in mask_digests(text or "").split():
         compact = alnum(token)
         if len(compact) < 24:
             continue

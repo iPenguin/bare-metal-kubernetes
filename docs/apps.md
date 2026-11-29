@@ -231,7 +231,10 @@ after punctuation is stripped, is 24 or more alphanumerics with at
 least 6 letters and 6 digits, or a key-like prefix anchored at a
 non-alphanumeric boundary (so words such as `network-policy` and
 `automountServiceAccountToken` still pass, as does ordinary review
-text with version bumps, ports, or short app paths). Joined field
+text with version bumps, ports, short app paths, a bare sha256 hex, a
+40-character git SHA, or an `image@sha256:<hex>` digest). All-hex
+digest and SHA tokens are replaced with `<digest>` before that token
+check. Joined field
 groups are checked for those prefixes only, so a prefix spread across
 findings is still caught; a key split by spaces is left to the
 reviewer window check. Approval-like phrases

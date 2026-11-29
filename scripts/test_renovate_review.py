@@ -1368,6 +1368,35 @@ rook_version: 1.20.10
         self.assertEqual(got["findings"][0]["file"], "app1.yaml")
         self.assertEqual(got["findings"][7]["file"], "app8.yaml")
 
+    def test_sanitize_allows_digests_and_git_shas(self):
+        sha256 = "0123456789abcdef" * 4
+        git_sha = "0123456789abcdef" * 2 + "01234567"
+        image = "harbor.clt.milco.casa/homelab/x@sha256:" + sha256
+        for text_in, where in (
+            (sha256, "stance"),
+            (image, "message"),
+            (git_sha, "stance"),
+        ):
+            if where == "stance":
+                got = rr.sanitize_security({
+                    "severity": "low", "stance": "bump to " + text_in, "findings": [],
+                })
+                self.assertIsNotNone(got, text_in)
+                self.assertIn("bump", got["stance"])
+            else:
+                got = rr.sanitize_security({
+                    "severity": "low", "stance": "digest bump",
+                    "findings": [{"file": "deployment.yaml", "line": 8, "severity": "low",
+                                  "message": "image " + text_in}],
+                })
+                self.assertIsNotNone(got, text_in)
+                self.assertIn("homelab", got["findings"][0]["message"])
+        # Mixed-alphabet keys are still rejected.
+        fake = "crsr" + "_" + "".join("Tok" + str(i) for i in range(8, 20))
+        self.assertIsNone(rr.sanitize_security({
+            "severity": "low", "stance": "ok " + fake, "findings": [],
+        }))
+
     def test_sanitize_allows_real_security_words(self):
         for word in (
             "network-policy",
