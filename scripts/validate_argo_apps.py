@@ -14,7 +14,7 @@ output is checked without -strict (unknown fields are the chart's business);
 repo-owned manifests and the appsets are checked with -strict.
 
 Go-template parameters come from list, git-directory and plugin generators (a
-matrix of those is the cartesian product). Missing dig-plugin keys
+matrix of those is the cartesian product, capped at MATRIX_CAP). Missing dig-plugin keys
 (ipv4_address, ipv6_address, secondary_ipv4, secondary_ipv6) get documentation-
 range placeholders; any other missing key fails, matching missingkey=error.
 An ApplicationSet that needs more than that must be named in SKIPPED_APPSETS
@@ -88,6 +88,8 @@ PLACEHOLDERS: dict[str, str] = {
     "secondary_ipv4": "192.0.2.11",
     "secondary_ipv6": "2001:db8::11",
 }
+
+MATRIX_CAP = 64
 
 HELM_KEYS = {"releaseName", "valueFiles", "values", "valuesObject", "parameters", "skipCrds"}
 KUSTOMIZE_KEYS = {"patches", "namespace"}
@@ -172,6 +174,11 @@ def cartesian(groups: list[list[dict]]) -> list[dict]:
     out: list[dict] = [{}]
     for group in groups:
         out = [{**a, **b} for a in out for b in group]
+        if len(out) > MATRIX_CAP:
+            raise ValidationError(
+                f"matrix cartesian product exceeds {MATRIX_CAP} combinations; "
+                "split the ApplicationSet or add it to SKIPPED_APPSETS"
+            )
     return out
 
 
@@ -313,8 +320,11 @@ def helm_command(app: App, src: Source, kube_version: str, files: list[str], set
     if unknown:
         raise ValidationError(f"{app.origin}: {app.name}: unsupported helm keys {sorted(unknown)}")
     require_safe_token("targetRevision", src.revision)
-    cmd = ["helm", "template", str(src.helm.get("releaseName") or app.name), *chart_args(src),
-           "--version", src.revision, "--namespace", app.namespace,
+    require_safe_token("name", app.name)
+    release = require_safe_token("releaseName", str(src.helm.get("releaseName") or app.name))
+    namespace = require_safe_token("namespace", app.namespace)
+    cmd = ["helm", "template", release, *chart_args(src),
+           "--version", src.revision, "--namespace", namespace,
            "--kube-version", kube_version]
     if not src.helm.get("skipCrds"):
         cmd.append("--include-crds")
@@ -354,9 +364,12 @@ def value_files(app: App, src: Source, root: Path, tmp: Path) -> list[str]:
     if src.helm.get("valuesObject"):
         inline = yaml.safe_dump(src.helm["valuesObject"])
     if inline:
-        f = tmp / f"{app.name}-inline-values.yaml"
-        f.write_text(inline)
-        files.append(str(f))
+        fd, name = tempfile.mkstemp(suffix="-inline-values.yaml", dir=tmp)
+        try:
+            os.write(fd, inline.encode())
+        finally:
+            os.close(fd)
+        files.append(name)
     return files
 
 
@@ -433,9 +446,9 @@ def render_app(app: App, root: Path, kube_version: str, tmp: Path) -> list[Rende
             text = patch_known_invalid(app.name, run(cmd, tmp=tmp, retries=2))
             out.append(Rendered(f"{app.name}: chart {src.chart} {src.revision}", text, strict=False))
         elif src.path:
-            path = root / src.path
+            path = under_root(root, src.path, label=f"{app.origin}: {app.name}: path")
             if not path.is_dir():
-                raise ValidationError(f"{app.origin}: {app.name}: path {src.path} not found")
+                raise ValidationError(f"{app.origin}: {app.name}: path {src.path} is not a directory")
             label = f"{app.name}: {src.path}"
             if has_kustomization(path):
                 text = kustomize_build(path, src, tmp, label)

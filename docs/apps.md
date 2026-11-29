@@ -160,8 +160,9 @@ Excluded, each with a reason in the script:
 - Dig-plugin parameters (`ipv4_address`, `ipv6_address`, `secondary_ipv4`,
   `secondary_ipv6`) get documentation-range placeholders. Any other missing key
   fails, matching Argo's `missingkey=error`. A matrix of list, git-directory and
-  plugin generators is expanded (cartesian product); `test-apps` stays skipped
-  because its matrix uses the Gitea SCM provider.
+  plugin generators is expanded (cartesian product, capped at 64; over that,
+  split the ApplicationSet or add it to `SKIPPED_APPSETS`). `test-apps` stays
+  skipped because its matrix uses the Gitea SCM provider.
 
 ## Renovate
 

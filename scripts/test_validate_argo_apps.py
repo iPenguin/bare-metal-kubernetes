@@ -110,6 +110,22 @@ class ParamSetTests(unittest.TestCase):
             }], Path("."))
         self.assertIn("scmProvider", str(ctx.exception))
 
+    def test_matrix_over_cap_fails(self):
+        # 13 x 5 = 65, one over MATRIX_CAP.
+        gen = {"matrix": {"generators": [
+            {"list": {"elements": [{"a": i} for i in range(13)]}},
+            {"list": {"elements": [{"b": i} for i in range(5)]}},
+        ]}}
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.param_sets([gen], Path("."))
+        self.assertIn(str(v.MATRIX_CAP), str(ctx.exception))
+        self.assertIn("SKIPPED_APPSETS", str(ctx.exception))
+        at_cap = {"matrix": {"generators": [
+            {"list": {"elements": [{"a": i} for i in range(8)]}},
+            {"list": {"elements": [{"b": i} for i in range(8)]}},
+        ]}}
+        self.assertEqual(len(v.param_sets([at_cap], Path("."))), v.MATRIX_CAP)
+
 
 class AppsetTests(unittest.TestCase):
     def test_expands_template(self):
@@ -186,9 +202,11 @@ class HelmTests(unittest.TestCase):
             (root / "argo-apps/apps/demo").mkdir(parents=True)
             (root / "argo-apps/apps/demo/values.yaml").write_text("a: 1\n")
             files = v.value_files(app, app.sources[0], root, root)
-        self.assertEqual(len(files), 2)
-        self.assertTrue(files[0].endswith("argo-apps/apps/demo/values.yaml"))
-        self.assertTrue(files[1].endswith("demo-prod-inline-values.yaml"))
+            self.assertEqual(len(files), 2)
+            self.assertTrue(files[0].endswith("argo-apps/apps/demo/values.yaml"))
+            self.assertTrue(Path(files[1]).is_relative_to(root))
+            self.assertTrue(files[1].endswith("-inline-values.yaml"))
+            self.assertIn("ip:", Path(files[1]).read_text())
 
     def test_value_files_reject_escape_and_absolute(self):
         app = self.app()
@@ -208,6 +226,30 @@ class HelmTests(unittest.TestCase):
             with self.assertRaises(v.ValidationError) as ctx:
                 v.value_files(app, src, root, root)
             self.assertRegex(str(ctx.exception), "absolute|escapes")
+
+    def test_rejects_dash_release_name_or_namespace(self):
+        app = self.app()
+        app.sources[0].helm["releaseName"] = "-evil"
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.helm_command(app, app.sources[0], "1.36.6", [], [])
+        self.assertIn("releaseName", str(ctx.exception))
+        app = self.app()
+        app.namespace = "-kube"
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.helm_command(app, app.sources[0], "1.36.6", [], [])
+        self.assertIn("namespace", str(ctx.exception))
+
+    def test_inline_values_stay_inside_tmp_even_if_name_has_dotdot(self):
+        app = self.app()
+        app.name = "../../evil"
+        app.sources[0].helm = {"values": "x: 1\n"}
+        with tempfile.TemporaryDirectory() as t:
+            tmp = Path(t)
+            files = v.value_files(app, app.sources[0], tmp, tmp)
+            self.assertEqual(len(files), 1)
+            written = Path(files[0]).resolve()
+            self.assertTrue(written.is_relative_to(tmp.resolve()))
+            self.assertEqual(written.read_text(), "x: 1\n")
 
 
 class RenderTests(unittest.TestCase):
@@ -236,6 +278,22 @@ class RenderTests(unittest.TestCase):
     def test_unknown_kustomize_key_fails(self):
         with self.assertRaises(v.ValidationError):
             v.kustomize_build(Path("."), v.Source(kustomize={"images": []}), Path("."), "l")
+
+    def test_src_path_rejects_escape_and_absolute(self):
+        app = v.App(name="demo", namespace="demo", sources=[], origin="x.yaml")
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t) / "repo"
+            (root / "apps").mkdir(parents=True)
+            tmp = Path(t) / "tmp"
+            tmp.mkdir()
+            app.sources = [v.Source(path="../..")]
+            with self.assertRaises(v.ValidationError) as ctx:
+                v.render_app(app, root, "1.36.6", tmp)
+            self.assertIn("escapes", str(ctx.exception))
+            app.sources = [v.Source(path="/etc")]
+            with self.assertRaises(v.ValidationError) as ctx:
+                v.render_app(app, root, "1.36.6", tmp)
+            self.assertRegex(str(ctx.exception), "absolute|escapes")
 
     def test_gitea_http_empty_targetport_is_patched_and_kept(self):
         out = v.patch_known_invalid("gitea", GITEA_HTTP)
