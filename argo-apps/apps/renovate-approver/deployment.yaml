@@ -1,10 +1,5 @@
 ---
-# replicas: 0 until the Harbor image exists, the Cursor key is in OpenBao,
-# and the AppProject whitelist has been applied. replicas: 0 is also a
-# kill switch (together with REVIEWER_MODE=off).
-# The tag below is intentionally unpullable. A follow-up must set both
-# image: harbor.clt.milco.casa/homelab/renovate-reviewer@sha256:<digest>
-# and replicas: 1 together after the first master image build.
+# replicas: 0 remains a kill switch (together with REVIEWER_MODE=off).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,7 +7,7 @@ metadata:
   labels:
     app.kubernetes.io/name: renovate-reviewer
 spec:
-  replicas: 0
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: renovate-reviewer
@@ -32,7 +27,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: renovate-reviewer
-          image: harbor.clt.milco.casa/homelab/renovate-reviewer:unpinned-do-not-scale
+          image: harbor.clt.milco.casa/homelab/renovate-reviewer:sha-259b0e967766@sha256:f30a35ef6d08ec002add27f268ded8adffa824a42db5f29d13d20f20ebe403a3
           imagePullPolicy: IfNotPresent
           command:
             - /usr/local/bin/python3
