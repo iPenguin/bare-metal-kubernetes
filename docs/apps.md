@@ -74,6 +74,13 @@ configs, recipes, and prompts do not belong in this repo.
 
 - Registry and jobservice use `updateStrategy.type: Recreate` because their
   PVCs are RWO ceph-block.
+- Ingress is Traefik (`harbor.clt.milco.casa`); `/v2/` is sent to
+  harbor-core, which proxies the registry. The chart's nginx-style
+  `proxy-body-size` annotations are kept but Traefik ignores them. Large
+  `docker push` uploads need
+  `ports.websecure.transport.respondingTimeouts.readTimeout` in
+  `argo-apps/apps/traefik/values.yaml`. Traefik's 60s default is too short;
+  5m covers the ~237 MiB layer, which needs ~3.5 min at the observed rate.
 - Internal DB password is OpenBao `kv/apps/harbor/harbor-secrets`, key
   `password` (same ExternalSecret as the admin password and secretKey).
   Chart 1.19.4 has no `database.internal.existingSecret`; core/exporter use
