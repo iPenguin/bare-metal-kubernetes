@@ -6,7 +6,6 @@ metadata:
   namespace: argocd
 spec:
   description: Dashy container registry
-  project: dashy
   destinations:
     - namespace: argocd
       server: '*'

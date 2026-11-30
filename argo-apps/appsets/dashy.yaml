@@ -14,16 +14,13 @@ spec:
   template:
     metadata:
       name: dashy
-      labels:
-        app.kubernetes.io/name: dashy
-        app.kubernetes.io/part-of: argo-apps
     spec:
-      project: dashy
       syncPolicy:
         automated: {}
         syncOptions:
           - CreateNamespace=true
           - Confirm=true
+      project: dashy
       destination:
         server: https://kubernetes.default.svc
         namespace: dashy
