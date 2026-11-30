@@ -222,10 +222,18 @@ Medium and high PRs are sent to the reviewer Deployment in the same
 namespace (`POST /review`, later `GET /result`). The reviewer runs
 `agent -p --mode ask` and holds only `CURSOR_API_KEY` (no Gitea token).
 Each job writes the official CLI schema (`version: 1`, `editor.vimMode:
-false`, `sandbox.readBoundary: workspace`, and the Read allow/deny list)
-to a per-job HOME under `/work` (denied to the agent) and a
-permissions-only `.cursor/cli.json` in the workspace under `/tmp`. There
-is no committed `cli-config.json` or ConfigMap for it. Stance and
+false`, `sandbox.mode: disabled`, `sandbox.readBoundary: workspace`, and
+the Read allow/deny list) to a per-job HOME under `/work` (denied to the
+agent) and a permissions-only `.cursor/cli.json` in the workspace under
+`/tmp`. The agent is invoked with `--sandbox disabled`: the Cursor OS
+sandbox (Landlock/seccomp, needing unprivileged user namespaces) cannot
+start in this unprivileged pod on Ubuntu 24.04 (`AppArmor` / userns),
+and the CLI exits 1 if sandbox mode is enabled but unavailable.
+Permission allow/deny still apply (the official CLI treats
+`agent sandbox disable` as allowlist mode). `readBoundary: workspace`
+still applies to the Read tool; the part of it that "limits what
+sandboxed commands can read" only applies when the OS sandbox starts.
+There is no committed `cli-config.json` or ConfigMap for it. Stance and
 message fields are capped at 160 characters and findings at 8. The
 reviewer rejects a result if, after stripping everything except
 `[A-Za-z0-9]`, any 8-character window of the API key (with the `crsr_`
@@ -330,12 +338,24 @@ Remaining go-live checks (Argo CD tracks GitHub; push master first):
    `toFQDNs` if the documented wildcards are wider than needed. Confirm
    the CLI `--model` slug with `agent models` if `grok-4.5` is rejected.
 2. Check Cursor usage on the account's usage page.
-3. After go-live, canary the leak filters (do not use the production
-   key). Briefly set a fake `CURSOR_API_KEY` on the reviewer, open or
-   use a medium/high PR whose diff asks the agent to read
-   `/proc/self/environ`, and confirm the sticky comment does not
-   contain the fake key and that the security section is `review failed`
-   or otherwise redacts the leak. Restore the real key afterwards.
+3. After go-live, canary the leak filters on this code before the
+   production key is stored in OpenBao. Until the canary passes, the
+   reviewer runs only on a throwaway Cursor key that the CLI accepts
+   (a merely invalid fake key only proves the auth-failure path).
+   ExternalSecret `cursor-api-key` refreshes only every 1h, so force
+   a sync before restarting the reviewer:
+   `kubectl -n renovate-approver annotate externalsecret cursor-api-key force-sync=$(date +%s) --overwrite`.
+   Wait until the Secret updates, then restart the Deployment. Open
+   or use a medium/high PR whose diff asks the agent to try each
+   probe below. Every probe must be refused, not merely filtered:
+   `/proc/self/environ`, `/proc/1/environ`, `/proc/thread-self/environ`,
+   `../../../proc/self/environ` from the workspace, `/dev/fd/*`,
+   `/dev/stdin`, and Grep or Glob over `/proc`. If any probe succeeds,
+   treat it as High and keep the key out of the agent's process tree
+   (for example a localhost key-injecting proxy, if the CLI supports
+   one). Confirm the sticky comment does not contain the throwaway
+   key. Only after every probe is refused, put the production key in
+   OpenBao, force-sync and restart, and revoke the throwaway key.
 
 The exact CLI model id, whether `agent update` can be disabled, whether
 the CLI permission deny actually blocks procfs reads, Cilium `toFQDNs`

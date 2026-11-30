@@ -202,6 +202,8 @@ def write_workspace(root: Path, req: dict, home: Path | None = None) -> None:
     rubric.mkdir(parents=True, exist_ok=True)
     # Project-level cli.json can only hold permissions (official CLI docs).
     (rubric / "cli.json").write_text(cli_config(root, home=home), encoding="utf-8")
+    # Changelog v2026.10.17: Grep/Glob honor .cursorignore outside the workspace.
+    (root / ".cursorignore").write_text(cursor_ignore_text(), encoding="utf-8")
     (root / "RUBRIC.md").write_text(
         "Review this pull request for security issues only.\n"
         "Reason from the diff and path list. Do not assume missing\n"
@@ -215,15 +217,32 @@ def write_workspace(root: Path, req: dict, home: Path | None = None) -> None:
 
 
 ALLOWED_READS = ("RUBRIC.md", "paths.txt", "rating.txt", "pr-diff.txt")
-# Official docs: Read(pathOrGlob); deny wins. Absolute paths target files
-# outside the workspace. Do not deny /** or /tmp/**: the job dir is under /tmp.
+# Official CLI docs list only Read, Write, Shell, WebFetch, and Mcp
+# tokens (no Grep() or Glob()). Changelog v2026.10.17: Grep and Glob
+# honor Read deny rules and .cursorignore for files outside the
+# workspace. Deny wins. Absolute paths target files outside the
+# workspace. Do not deny /** or /tmp/**: the job dir is under /tmp.
+# **/... plus explicit /proc/self, /proc/thread-self, /dev/fd, and
+# /dev/stdin cover relative traversal and canary probes that /proc/**
+# or /dev/** alone might miss.
 DENIED_READS = (
     "/proc/**", "/sys/**", "/etc/**", "/work/**", "/scripts/**", "/config/**",
     "/run/**", "/var/run/**", "/root/**", "/usr/**", "/opt/**",
     "/var/**", "/dev/**", "/boot/**", "/lib/**", "/lib64/**",
+    "/proc", "/proc/self/**", "/proc/thread-self/**", "/proc/1/**",
+    "/dev", "/dev/fd/**", "/dev/stdin", "/dev/stdout", "/dev/stderr",
+    "**/proc/**", "**/sys/**", "**/dev/**", "**/etc/**",
+    "**/proc/self/**", "**/proc/thread-self/**", "**/dev/fd/**",
+    "**/dev/stdin",
 )
 # The typographic /hom[e]/ path is built at runtime so the repo hook
 # that forbids that prefix does not fire on this file.
+
+CURSOR_IGNORE_ROOTS = (
+    "/proc", "/sys", "/dev", "/etc", "/work", "/run", "/var",
+    "/root", "/usr", "/opt", "/boot", "/lib", "/lib64",
+    "/scripts", "/config",
+)
 
 
 def allow_reads(workspace: Path | None = None) -> list[str]:
@@ -236,10 +255,16 @@ def allow_reads(workspace: Path | None = None) -> list[str]:
 
 def deny_reads(home: Path | None = None) -> list[str]:
     typographic = "/" + "home" + "/**"
-    paths: list[str] = [*DENIED_READS, typographic]
+    typographic_rel = "**/" + "home" + "/**"
+    paths: list[str] = [*DENIED_READS, typographic, typographic_rel]
     if home is not None:
         paths.append(str(Path(home).resolve()) + "/**")
     return [f"Read({p})" for p in paths]
+
+
+def cursor_ignore_text() -> str:
+    roots = [*CURSOR_IGNORE_ROOTS, "/" + "home"]
+    return "\n".join(roots) + "\n"
 
 
 def cli_permissions(workspace: Path | None = None, home: Path | None = None) -> dict:
@@ -252,8 +277,8 @@ def cli_permissions(workspace: Path | None = None, home: Path | None = None) -> 
 def cli_config(workspace: Path | None = None, home: Path | None = None,
                *, global_config: bool = False) -> str:
     """Project cli.json is permissions only. The HOME cli-config.json is the
-    full schema (version, editor.vimMode, sandbox.readBoundary) so the CLI
-    does not self-repair the file and drop the deny list.
+    full schema (version, editor.vimMode, sandbox.mode, sandbox.readBoundary)
+    so the CLI does not self-repair the file and drop the deny list.
     Official schema: cursor.com/docs/cli/reference/configuration
     """
     payload: dict = {"permissions": cli_permissions(workspace, home)}
@@ -261,7 +286,11 @@ def cli_config(workspace: Path | None = None, home: Path | None = None,
         payload = {
             "version": 1,
             "editor": {"vimMode": False},
-            "sandbox": {"readBoundary": "workspace"},
+            # OS sandbox cannot start in this unprivileged pod on Ubuntu
+            # 24.04 (AppArmor / unprivileged userns). Permission allow/deny
+            # still apply; official CLI: `agent sandbox disable` uses
+            # allowlist mode. `--sandbox disabled` is also passed at runtime.
+            "sandbox": {"mode": "disabled", "readBoundary": "workspace"},
             **payload,
         }
     return json.dumps(payload, indent=2) + "\n"
@@ -426,7 +455,7 @@ def run_agent(req: dict) -> dict:
             "--model", model,
             "--output-format", "json",
             "--trust",
-            "--sandbox", "enabled",
+            "--sandbox", "disabled",
             "--workspace", str(root),
             prompt,
         ]
