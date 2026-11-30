@@ -20,7 +20,6 @@ spec:
         syncOptions:
           - CreateNamespace=true
           - Confirm=true
-      project: dashy
       destination:
         server: https://kubernetes.default.svc
         namespace: dashy
