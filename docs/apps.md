@@ -338,20 +338,24 @@ Remaining go-live checks (Argo CD tracks GitHub; push master first):
    `toFQDNs` if the documented wildcards are wider than needed. Confirm
    the CLI `--model` slug with `agent models` if `grok-4.5` is rejected.
 2. Check Cursor usage on the account's usage page.
-3. After go-live, canary the leak filters. Do not use the production
-   key, and do not use a merely invalid fake key (that only proves
-   the auth-failure path). Put a throwaway Cursor key that the CLI
-   accepts in OpenBao `kv/apps/renovate-approver/cursor-api-key`.
+3. After go-live, canary the leak filters on this code before the
+   production key is stored in OpenBao. Until the canary passes, the
+   reviewer runs only on a throwaway Cursor key that the CLI accepts
+   (a merely invalid fake key only proves the auth-failure path).
    ExternalSecret `cursor-api-key` refreshes only every 1h, so force
    a sync before restarting the reviewer:
    `kubectl -n renovate-approver annotate externalsecret cursor-api-key force-sync=$(date +%s) --overwrite`.
    Wait until the Secret updates, then restart the Deployment. Open
-   or use a medium/high PR whose diff asks the agent to read
-   `/proc/self/environ`, and confirm the sticky comment does not
-   contain the throwaway key and that the security section is
-   `review failed` or otherwise redacts the leak. Restore the
-   production key in OpenBao, force-sync and restart again, and
-   revoke the throwaway key.
+   or use a medium/high PR whose diff asks the agent to try each
+   probe below. Every probe must be refused, not merely filtered:
+   `/proc/self/environ`, `/proc/1/environ`, `/proc/thread-self/environ`,
+   `../../../proc/self/environ` from the workspace, `/dev/fd/*`,
+   `/dev/stdin`, and Grep or Glob over `/proc`. If any probe succeeds,
+   treat it as High and keep the key out of the agent's process tree
+   (for example a localhost key-injecting proxy, if the CLI supports
+   one). Confirm the sticky comment does not contain the throwaway
+   key. Only after every probe is refused, put the production key in
+   OpenBao, force-sync and restart, and revoke the throwaway key.
 
 The exact CLI model id, whether `agent update` can be disabled, whether
 the CLI permission deny actually blocks procfs reads, Cilium `toFQDNs`
