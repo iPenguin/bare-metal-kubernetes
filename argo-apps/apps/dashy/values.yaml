@@ -1,0 +1,117 @@
+
+# ---------- Image ----------
+image:
+  repository: ghcr.io/lissy93/dashy
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# ---------- Security (non-root recommendation) ----------
+# Official Dashy image runs as UID 1000 (node user)
+securityContext:
+  container:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    readOnlyRootFilesystem: false
+    allowPrivilegeEscalation: false
+    privileged: false
+    capabilities:
+      drop:
+        - ALL
+  pod:
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+
+# ---------- Service ----------
+service:
+  main:
+    ports:
+      main:
+        port: 8080
+        protocol: http
+        targetPort: 8080
+
+# ---------- Resources ----------
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 1Gi
+
+# ---------- Persistence (correct path) ----------
+persistence:
+  # Main user-data volume – THIS is the important one
+  user-data:
+    enabled: true
+    type: pvc
+    accessMode: ReadWriteOnce
+    size: 2Gi
+    storageClass: "ceph-block"
+    mountPath: /app/user-data
+
+  # Optional: keep icons volume (or remove if you put icons inside user-data)
+  icons:
+    enabled: false               # recommended: put icons inside user-data instead
+
+# ---------- Dashy specific ----------
+dashy:
+  enabled: false                 # disable hostPath config dir
+
+# Optional: seed initial config (only used on first start if conf.yml is missing)
+# Example:
+dashyConfig:
+  pageInfo:
+    title: Homelab Dashboard
+    description: All the services available on the homelab
+  appConfig:
+    theme: material
+    statusCheck: true
+  sections: []
+
+# ---------- Workload / Probes (keep TrueCharts defaults) ----------
+workload:
+  main:
+    podSpec:
+      containers:
+        main:
+          env:
+            NODE_ENV: production
+            HOST: "0.0.0.0"
+            PORT: "8080"
+          probes:
+            liveness:
+              enabled: true
+              type: exec
+              command:
+                - node
+                - /app/services/healthcheck
+            readiness:
+              enabled: true
+              type: exec
+              command:
+                - node
+                - /app/services/healthcheck
+            startup:
+              enabled: true
+              type: exec
+              command:
+                - node
+                - /app/services/healthcheck
+
+# ---------- Ingress (optional) ----------
+ingress:
+  main:
+    enabled: true
+    annotations:
+      external-dns.alpha.kubernetes.io/hostname: "dashy.clt.milco.casa"
+    hosts:
+      - host: dashy.clt.milco.casa
+        paths:
+          - path: /
+            pathType: Prefix
+    tls:
+      - secretName: wildcard.milco.casa # pragma: allowlist secret
+        hosts:
+          - dashy.clt.milco.casa

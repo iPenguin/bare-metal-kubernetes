@@ -1,0 +1,19 @@
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: dashy
+  namespace: argocd
+spec:
+  description: Dashy container registry
+  destinations:
+    - namespace: argocd
+      server: '*'
+    - namespace: dashy
+      server: '*'
+  clusterResourceWhitelist:
+    - group: '*'
+      kind: '*'
+  sourceRepos:
+    - "https://github.com/ipenguin/bare-metal-kubernetes.git"
+    - "oci://oci.trueforge.org/truecharts"
