@@ -252,8 +252,8 @@ def cli_permissions(workspace: Path | None = None, home: Path | None = None) -> 
 def cli_config(workspace: Path | None = None, home: Path | None = None,
                *, global_config: bool = False) -> str:
     """Project cli.json is permissions only. The HOME cli-config.json is the
-    full schema (version, editor.vimMode, sandbox.readBoundary) so the CLI
-    does not self-repair the file and drop the deny list.
+    full schema (version, editor.vimMode, sandbox.mode, sandbox.readBoundary)
+    so the CLI does not self-repair the file and drop the deny list.
     Official schema: cursor.com/docs/cli/reference/configuration
     """
     payload: dict = {"permissions": cli_permissions(workspace, home)}
@@ -261,7 +261,11 @@ def cli_config(workspace: Path | None = None, home: Path | None = None,
         payload = {
             "version": 1,
             "editor": {"vimMode": False},
-            "sandbox": {"readBoundary": "workspace"},
+            # OS sandbox cannot start in this unprivileged pod on Ubuntu
+            # 24.04 (AppArmor / unprivileged userns). Permission allow/deny
+            # still apply; official CLI: `agent sandbox disable` uses
+            # allowlist mode. `--sandbox disabled` is also passed at runtime.
+            "sandbox": {"mode": "disabled", "readBoundary": "workspace"},
             **payload,
         }
     return json.dumps(payload, indent=2) + "\n"
@@ -426,7 +430,7 @@ def run_agent(req: dict) -> dict:
             "--model", model,
             "--output-format", "json",
             "--trust",
-            "--sandbox", "enabled",
+            "--sandbox", "disabled",
             "--workspace", str(root),
             prompt,
         ]

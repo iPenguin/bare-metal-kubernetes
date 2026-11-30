@@ -197,7 +197,7 @@ class Permissions(unittest.TestCase):
         global_cfg = json.loads(rev.cli_config(global_config=True))
         self.assertEqual(global_cfg["version"], 1)
         self.assertEqual(global_cfg["editor"], {"vimMode": False})
-        self.assertEqual(global_cfg["sandbox"], {"readBoundary": "workspace"})
+        self.assertEqual(global_cfg["sandbox"], {"mode": "disabled", "readBoundary": "workspace"})
         self.assertEqual(global_cfg["permissions"], runtime)
 
     def test_per_job_config_adds_absolute_workspace_paths(self):
@@ -240,6 +240,7 @@ class Leaks(unittest.TestCase):
             returncode = 0
         captured = {}
         def fake_run(cmd, cwd=None, env=None, **kwargs):
+            captured["cmd"] = list(cmd)
             captured["cwd"] = cwd
             captured["env"] = dict(env or {})
             home = P(env["HOME"])
@@ -262,7 +263,9 @@ class Leaks(unittest.TestCase):
         home_cfg = json.loads(captured["home_cfg"])
         self.assertEqual(set(ws_cfg.keys()), {"permissions"})
         self.assertEqual(home_cfg["version"], 1)
-        self.assertEqual(home_cfg["sandbox"]["readBoundary"], "workspace")
+        self.assertEqual(home_cfg["sandbox"], {"mode": "disabled", "readBoundary": "workspace"})
+        self.assertIn("--sandbox", captured["cmd"])
+        self.assertEqual(captured["cmd"][captured["cmd"].index("--sandbox") + 1], "disabled")
         self.assertIn(f"Read({home}/**)", home_cfg["permissions"]["deny"])
         self.assertIn("Read(/work/**)", home_cfg["permissions"]["deny"])
 
