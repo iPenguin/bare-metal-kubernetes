@@ -32,7 +32,7 @@ spec:
           ref: valuesSrc
         - repoURL: oci://oci.trueforge.org/truecharts
           chart: dashy
-          targetRevision: 13.0.1
+          targetRevision: 11.10.4
           helm:
             valueFiles:
               - '$valuesSrc/argo-apps/apps/dashy/values.yaml'
