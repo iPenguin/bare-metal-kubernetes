@@ -15,6 +15,7 @@ spec:
     metadata:
       name: dashy
     spec:
+      project: dashy
       syncPolicy:
         automated: {}
         syncOptions:
