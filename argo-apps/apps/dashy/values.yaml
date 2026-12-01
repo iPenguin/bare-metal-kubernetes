@@ -2,7 +2,7 @@
 # ---------- Image ----------
 image:
   repository: ghcr.io/lissy93/dashy
-  tag: latest
+  tag: 11.10.4
   pullPolicy: IfNotPresent
 
 # ---------- Security (non-root recommendation) ----------
