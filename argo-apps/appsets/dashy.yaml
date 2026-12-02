@@ -25,15 +25,20 @@ spec:
         server: https://kubernetes.default.svc
         namespace: dashy
       sources:
+        # Optional: extra manifests / kustomize from your repo
         - repoURL: https://github.com/ipenguin/bare-metal-kubernetes.git
           targetRevision: master
           path: argo-apps/apps/dashy
+
+        # Values reference
         - repoURL: https://github.com/ipenguin/bare-metal-kubernetes.git
           targetRevision: master
           ref: valuesSrc
-        - repoURL: oci://oci.trueforge.org/truecharts
-          chart: dashy
+
+        # TrueCharts Helm chart
+        - repoURL: oci://oci.trueforge.org/truecharts/dashy
           targetRevision: 13.0.2
+          path: .                    # required for OCI Helm charts
           helm:
             valueFiles:
               - '$valuesSrc/argo-apps/apps/dashy/values.yaml'
