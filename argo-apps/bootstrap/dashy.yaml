@@ -16,4 +16,4 @@ spec:
       kind: '*'
   sourceRepos:
     - "https://github.com/ipenguin/bare-metal-kubernetes.git"
-    - "oci://oci.trueforge.org/truecharts"
+    - "oci://oci.trueforge.org/truecharts/dashy"
