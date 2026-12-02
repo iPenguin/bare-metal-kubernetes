@@ -54,10 +54,6 @@ persistence:
   icons:
     enabled: false               # recommended: put icons inside user-data instead
 
-# ---------- Dashy specific ----------
-dashy:
-  enabled: false                 # disable hostPath config dir
-
 # Optional: seed initial config (only used on first start if conf.yml is missing)
 # Example:
 dashyConfig:
