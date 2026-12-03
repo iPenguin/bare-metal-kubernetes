@@ -2,6 +2,10 @@
 # ---------- Image ----------
 image:
   repository: ghcr.io/lissy93/dashy
+  # 4.10.4 (image created 2026-11-30T21:11:26Z, over 48h old). No version
+  # tag matched the previous latest digest sha256:db56f21e...c7b2d7.
+  # Renovate (helm-values) bumps the tag and digest.
+  tag: 4.10.4@sha256:81813f4ed4fc18dd57e2e28658c0c7224177dfba976bfcdb276f353f497ee2e3
   pullPolicy: IfNotPresent
 
 # ---------- Security (non-root recommendation) ----------
@@ -11,8 +15,10 @@ securityContext:
     runAsNonRoot: true
     runAsUser: 1000
     runAsGroup: 1000
-    readOnlyRootFilesystem: false
+    readOnlyRootFilesystem: true
     allowPrivilegeEscalation: false
+    seccompProfile:
+      type: RuntimeDefault
     privileged: false
     capabilities:
       drop:
@@ -50,25 +56,44 @@ persistence:
     storageClass: "ceph-block"
     mountPath: /app/user-data
 
+  # Read-only config from the chart-managed dashy-conf ConfigMap (configmap:
+  # below; the chart only mounts ConfigMaps it renders itself). Dashy v3+
+  # reads /app/user-data/conf.yml. subPath mounts do not live-update, so
+  # restart the pod after a config change (Argo does not do this itself).
+  conf:
+    enabled: true
+    type: configmap
+    objectName: dashy-conf
+    mountPath: /app/user-data/conf.yml
+    subPath: conf.yml
+    readOnly: true
+
   # Optional: keep icons volume (or remove if you put icons inside user-data)
   icons:
     enabled: false               # recommended: put icons inside user-data instead
 
-# Optional: seed initial config (only used on first start if conf.yml is missing)
-# Example:
-dashyConfig:
-  pageInfo:
-    title: Homelab Dashboard
-    description: All the services available on the homelab
-  appConfig:
-    theme: material
-    statusCheck: true
-  sections: []
+# Dashy config, read-only (GitOps). Public repo: no credentials or unlisted
+# URLs here. statusCheck is off while the dashboard has no auth in front of
+# it, since anyone could otherwise make the pod probe URLs; turn it on once
+# auth exists. Add sections here, then restart the pod (subPath mount).
+configmap:
+  dashy-conf:
+    enabled: true
+    data:
+      conf.yml: |
+        pageInfo:
+          title: Homelab Dashboard
+          description: All the services available on the homelab
+        appConfig:
+          theme: material
+          statusCheck: false
+        sections: []
 
 # ---------- Workload / Probes (keep TrueCharts defaults) ----------
 workload:
   main:
     podSpec:
+      automountServiceAccountToken: false
       containers:
         main:
           env:
@@ -107,6 +132,5 @@ ingress:
           - path: /
             pathType: Prefix
     tls:
-      - secretName: wildcard.milco.casa # pragma: allowlist secret
-        hosts:
+      - hosts:
           - dashy.clt.milco.casa

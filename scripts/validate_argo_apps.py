@@ -306,13 +306,20 @@ def cluster_version(root: Path = ROOT) -> str:
 
 def chart_args(src: Source) -> list[str]:
     """`helm template` chart arguments: OCI for a registry without a scheme, else --repo."""
-    require_safe_token("chart", src.chart)
     require_safe_token("repoURL", src.repo_url)
+    if is_oci_chart_path(src):
+        return [src.repo_url]
+    require_safe_token("chart", src.chart)
     if src.repo_url.startswith(("http://", "https://")):
         return [src.chart, "--repo", src.repo_url]
     if src.repo_url.startswith("oci://"):
         return [f"{src.repo_url.rstrip('/')}/{src.chart}"]
     return [f"oci://{src.repo_url.rstrip('/')}/{src.chart}"]
+
+
+def is_oci_chart_path(src: Source) -> bool:
+    """Argo form for an OCI chart: repoURL is the full chart ref and path is "."."""
+    return src.repo_url.startswith("oci://") and not src.chart and src.path == "."
 
 
 def helm_command(app: App, src: Source, kube_version: str, files: list[str], sets: list[str]) -> list[str]:
@@ -439,12 +446,12 @@ def render_app(app: App, root: Path, kube_version: str, tmp: Path) -> list[Rende
     out: list[Rendered] = []
     values = {Path(f).resolve() for s in app.sources for f in value_files(app, s, root, tmp)}
     for src in app.sources:
-        if src.chart:
+        if src.chart or is_oci_chart_path(src):
             files = value_files(app, src, root, tmp)
             sets = [f"{p['name']}={p['value']}" for p in src.helm.get("parameters") or []]
             cmd = helm_command(app, src, kube_version, files, sets)
             text = patch_known_invalid(app.name, run(cmd, tmp=tmp, retries=2))
-            out.append(Rendered(f"{app.name}: chart {src.chart} {src.revision}", text, strict=False))
+            out.append(Rendered(f"{app.name}: chart {src.chart or src.repo_url} {src.revision}", text, strict=False))
         elif src.path:
             path = under_root(root, src.path, label=f"{app.origin}: {app.name}: path")
             if not path.is_dir():

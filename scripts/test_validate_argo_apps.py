@@ -165,6 +165,12 @@ class HelmTests(unittest.TestCase):
         self.assertEqual(v.chart_args(v.Source(repo_url="registry.example/charts", chart="c")),
                          ["oci://registry.example/charts/c"])
 
+    def test_chart_args_oci_path(self):
+        src = v.Source(repo_url="oci://registry.example/charts/c", path=".")
+        self.assertTrue(v.is_oci_chart_path(src))
+        self.assertEqual(v.chart_args(src), ["oci://registry.example/charts/c"])
+        self.assertFalse(v.is_oci_chart_path(v.Source(repo_url="https://git.example/r.git", path=".")))
+
     def test_command(self):
         app = self.app()
         cmd = v.helm_command(app, app.sources[0], "1.36.6", ["/a.yaml"], ["k=v"])

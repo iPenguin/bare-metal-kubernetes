@@ -5,15 +5,27 @@ metadata:
   name: dashy
   namespace: argocd
 spec:
-  description: Dashy container registry
+  description: Dashy dashboard (TrueCharts chart plus network policy)
   destinations:
-    - namespace: argocd
-      server: '*'
     - namespace: dashy
-      server: '*'
-  clusterResourceWhitelist:
-    - group: '*'
-      kind: '*'
+      server: "*"
   sourceRepos:
     - "https://github.com/ipenguin/bare-metal-kubernetes.git"
     - "oci://oci.trueforge.org/truecharts/dashy"
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+      name: dashy
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: PersistentVolumeClaim
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: cilium.io
+      kind: CiliumNetworkPolicy
