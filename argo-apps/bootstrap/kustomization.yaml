@@ -15,6 +15,7 @@ resources:
   - lldap.yaml
   - minio.yaml
   - nextcloud.yaml
+  - oauth2-proxy.yaml
   - plex.yaml
   - renovate-approver.yaml
   - repo-secret.yaml

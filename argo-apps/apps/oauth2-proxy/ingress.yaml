@@ -1,0 +1,25 @@
+---
+# Sign-in and OIDC callback host. Only /oauth2 is routed here. The wildcard
+# cert is Traefik's default (tlsStore), so no secretName.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: oauth2-proxy
+  annotations:
+    external-dns.alpha.kubernetes.io/hostname: auth.clt.milco.casa
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: auth.clt.milco.casa
+      http:
+        paths:
+          - path: /oauth2
+            pathType: Prefix
+            backend:
+              service:
+                name: oauth2-proxy
+                port:
+                  name: http
+  tls:
+    - hosts:
+        - auth.clt.milco.casa

@@ -126,6 +126,7 @@ ingress:
     enabled: true
     annotations:
       external-dns.alpha.kubernetes.io/hostname: "dashy.clt.milco.casa"
+      traefik.ingress.kubernetes.io/router.middlewares: dashy-oauth2-proxy@kubernetescrd
     hosts:
       - host: dashy.clt.milco.casa
         paths:

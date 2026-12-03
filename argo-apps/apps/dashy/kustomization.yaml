@@ -4,3 +4,4 @@ kind: Kustomization
 namespace: dashy
 resources:
   - network-policy.yaml
+  - middleware.yaml

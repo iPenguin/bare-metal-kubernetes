@@ -158,8 +158,9 @@ chart emptyDirs), RuntimeDefault seccomp and no service account token.
 `network-policy.yaml` allows ingress from Traefik on 8080 and egress to
 cluster DNS only; when adding items with `statusCheck`, add the matching egress
 rule in the same change. `statusCheck` is off until auth sits in front of the
-dashboard. There is no forward-auth or SSO middleware in this repo yet, so the
-dashboard is unauthenticated; keep it LAN-only until that exists.
+dashboard. The Ingress is behind the `dashy-oauth2-proxy` forwardAuth
+Middleware (`middleware.yaml`, see oauth2-proxy below), so the dashboard needs a
+Keycloak login. `statusCheck` can be enabled once that is live.
 
 TLS uses Traefik's default certificate. Traefik's Helm values set
 `tlsStore.default.defaultCertificate.secretName` to `wildcard.milco.casa`
@@ -169,6 +170,37 @@ need to be reflected into `dashy`.
 
 The AppProject is not Argo-synced (bootstrap); apply changes with
 `kubectl apply -f argo-apps/bootstrap/dashy.yaml`.
+
+## oauth2-proxy
+
+`argo-apps/apps/oauth2-proxy` (plain manifests, own namespace and AppProject,
+`restricted` pod security) is a generic Keycloak OIDC gate for Traefik
+forwardAuth. Provider `keycloak-oidc`, issuer
+`https://sso.clt.milco.casa/realms/homelab`, client id `oauth2-proxy`, PKCE S256.
+Sessions are cookie-only on `.clt.milco.casa` (8h, refreshed hourly). The
+upstream is `static://202`: an authenticated forwardAuth call gets 202 (allow)
+and an unauthenticated one is redirected to Keycloak. The login and callback
+live on `https://auth.clt.milco.casa/oauth2` (Ingress, wildcard cert from
+Traefik's default `tlsStore`). The image is pinned `tag@digest` (Renovate).
+Any user in the realm who can authenticate is allowed (`--email-domain=*`); add
+`--allowed-group` or a Keycloak client role restriction to narrow it.
+
+Protect an app: copy `argo-apps/apps/dashy/middleware.yaml` into the app
+namespace (add `traefik.io` `Middleware` to its AppProject whitelist) and set the
+Ingress annotation
+`traefik.ingress.kubernetes.io/router.middlewares: <namespace>-oauth2-proxy@kubernetescrd`.
+Apps on other domains than `.clt.milco.casa` need their own cookie domain, so
+they are out of scope.
+
+Keycloak client (manual, not managed as code): in realm `homelab` create an
+OpenID Connect client `oauth2-proxy`, client authentication on, standard flow
+only, valid redirect URI `https://auth.clt.milco.casa/oauth2/callback`, web
+origin `https://auth.clt.milco.casa`, PKCE method S256. Copy its secret.
+Populate OpenBao `kv/apps/oauth2-proxy/oauth2-proxy` with `client-secret` (that
+secret) and `cookie-secret` (`openssl rand -base64 32 | tr -- "+/" "-_"`, 32
+bytes). The ExternalSecret syncs them hourly; restart the Deployment after a
+change. The AppProject is bootstrap: `kubectl apply -f
+argo-apps/bootstrap/oauth2-proxy.yaml` and `argo-apps/bootstrap/dashy.yaml`.
 
 ## Argo app validation
 
