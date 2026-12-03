@@ -21,6 +21,7 @@ lldap_groups:
   - name: app-minio-users
   - name: app-nextcloud-admins
   - name: app-nextcloud-users
+  - name: app-oauth2-proxy-users
 
 lldap_users:
   - name: bmilco
@@ -35,6 +36,7 @@ lldap_users:
       - app-harbor-admins
       - app-minio-admins
       - app-nextcloud-admins
+      - app-oauth2-proxy-users
   - name: svc_ldap
     first_name: Ldap
     last_name: Lookup

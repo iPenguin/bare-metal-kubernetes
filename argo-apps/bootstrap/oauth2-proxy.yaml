@@ -1,0 +1,30 @@
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: oauth2-proxy
+  namespace: argocd
+spec:
+  description: oauth2-proxy (Keycloak OIDC) for Traefik forwardAuth
+  destinations:
+    - namespace: oauth2-proxy
+      server: "*"
+  sourceRepos:
+    - https://github.com/ipenguin/bare-metal-kubernetes.git
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+      name: oauth2-proxy
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ServiceAccount
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: cilium.io
+      kind: CiliumNetworkPolicy
+    - group: external-secrets.io
+      kind: ExternalSecret

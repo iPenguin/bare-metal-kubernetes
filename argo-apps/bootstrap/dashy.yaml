@@ -29,3 +29,5 @@ spec:
       kind: Ingress
     - group: cilium.io
       kind: CiliumNetworkPolicy
+    - group: traefik.io
+      kind: Middleware

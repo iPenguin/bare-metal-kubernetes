@@ -1,0 +1,109 @@
+---
+# Generic Keycloak OIDC gate for Traefik forwardAuth. The upstream is static
+# 202, so an authenticated request returns 202 (forwardAuth treats it as
+# allow) and an unauthenticated one is redirected to Keycloak. Sessions are
+# cookie-only, so replicas can scale freely. Protect an app by adding a
+# forwardAuth Middleware in its namespace (see docs/apps.md).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oauth2-proxy
+  labels:
+    app.kubernetes.io/name: oauth2-proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: oauth2-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: oauth2-proxy
+    spec:
+      serviceAccountName: oauth2-proxy
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: oauth2-proxy
+          # v7.15.6 (released 2026-11-05, over 48h old). Renovate bumps tag and digest.
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+          imagePullPolicy: IfNotPresent
+          args:
+            - --http-address=0.0.0.0:4180
+            - --provider=keycloak-oidc
+            - --oidc-issuer-url=https://sso.clt.milco.casa/realms/homelab
+            - --client-id=oauth2-proxy
+            - --scope=openid email profile groups
+            - --allowed-group=app-oauth2-proxy-users
+            - --email-domain=*
+            - --code-challenge-method=S256
+            - --redirect-url=https://auth.clt.milco.casa/oauth2/callback
+            - --cookie-domain=.clt.milco.casa
+            - --whitelist-domain=.clt.milco.casa
+            - --cookie-secure=true
+            - --cookie-httponly=true
+            - --cookie-samesite=lax
+            - --cookie-expire=8h
+            - --cookie-refresh=1h
+            - --reverse-proxy=true
+            # Cilium clusterPoolIPv4PodCIDRList / k8s_pod_network.ipv4. The
+            # Service is IPv4-only, so Traefik always connects from this range.
+            # The IPv6 pod CIDR is vault-backed and is not listed here.
+            - --trusted-proxy-ip=10.200.0.0/16
+            - --upstream=static://202
+            - --skip-provider-button=true
+            - --set-xauthrequest=true
+            - --ping-path=/ping
+            - --silence-ping-logging=true
+          env:
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: oauth2-proxy
+                  key: client-secret
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: oauth2-proxy
+                  key: cookie-secret
+          ports:
+            - name: http
+              containerPort: 4180
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            capabilities:
+              drop:
+                - ALL
+          startupProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 3
+            failureThreshold: 20
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: http
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 10
