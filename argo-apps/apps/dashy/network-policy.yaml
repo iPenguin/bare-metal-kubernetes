@@ -1,0 +1,36 @@
+---
+# Ingress only from Traefik (container port 8080). Egress is cluster DNS
+# only: conf.yml has no sections, so there are no status-check targets. When
+# adding items with statusCheck, add a matching egress rule here (in-cluster
+# Service via toEndpoints, LAN host via toCIDR) in the same change.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: dashy
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: dashy
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: traefik
+            app.kubernetes.io/name: traefik
+      toPorts:
+        - ports:
+            - port: "8080"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP

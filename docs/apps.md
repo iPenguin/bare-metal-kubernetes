@@ -138,6 +138,35 @@ configs, recipes, and prompts do not belong in this repo.
   `publicKey` and `email`. Add the public key to the GitHub account with
   `email` verified, as a Signing key.
 
+## Dashy
+
+`argo-apps/apps/dashy` (TrueCharts chart, multi-source ApplicationSet; the app
+directory is a kustomization holding the CiliumNetworkPolicy) at
+`dashy.clt.milco.casa`. Dashy v3+ reads `/app/user-data/conf.yml`. The config
+is read-only GitOps: the `configmap.dashy-conf` block in `values.yaml` is
+mounted by `persistence.conf` (subPath, read-only) over the `user-data` PVC
+(the chart can only mount ConfigMaps it renders itself). UI saves fail by
+design. A subPath mount does not live-update, so after editing the config run
+`kubectl -n dashy rollout restart deploy/dashy`. Alternative if UI edits should
+persist: drop `persistence.conf` and seed `conf.yml` onto the PVC with an
+initContainer when it is missing.
+
+The image is pinned `latest@sha256:...` in `values.yaml` (the chart default,
+as in external-dns). The container runs as uid 1000 with a read-only
+root filesystem (`/tmp`, `/var/logs`, `/var/run` are chart emptyDirs),
+RuntimeDefault seccomp and no service account token.
+`network-policy.yaml` allows ingress from Traefik on 8080 and egress to
+cluster DNS only; when adding items with `statusCheck`, add the matching egress
+rule in the same change. `statusCheck` is off until auth sits in front of the
+dashboard. There is no forward-auth or SSO middleware in this repo yet, so the
+dashboard is unauthenticated; keep it LAN-only until that exists. The wildcard
+cert is reflected only into `traefik`, `openbao` and `*-testing`, so the
+`wildcard.milco.casa` TLS secret named by the ingress does not exist in `dashy`
+and Traefik serves its default certificate.
+
+The AppProject is not Argo-synced (bootstrap); apply changes with
+`kubectl apply -f argo-apps/bootstrap/dashy.yaml`.
+
 ## Argo app validation
 
 pr-checks runs `scripts/validate_argo_apps.py`. It builds `argo-apps/appsets` and
