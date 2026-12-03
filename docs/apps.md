@@ -151,18 +151,21 @@ design. A subPath mount does not live-update, so after editing the config run
 persist: drop `persistence.conf` and seed `conf.yml` onto the PVC with an
 initContainer when it is missing.
 
-The image is pinned `latest@sha256:...` in `values.yaml` (the chart default,
-as in external-dns). The container runs as uid 1000 with a read-only
-root filesystem (`/tmp`, `/var/logs`, `/var/run` are chart emptyDirs),
-RuntimeDefault seccomp and no service account token.
+The image is pinned `4.10.4@sha256:...` in `values.yaml` (Renovate
+helm-values bumps the tag and digest). The container runs as uid 1000
+with a read-only root filesystem (`/tmp`, `/var/logs`, `/var/run` are
+chart emptyDirs), RuntimeDefault seccomp and no service account token.
 `network-policy.yaml` allows ingress from Traefik on 8080 and egress to
 cluster DNS only; when adding items with `statusCheck`, add the matching egress
 rule in the same change. `statusCheck` is off until auth sits in front of the
 dashboard. There is no forward-auth or SSO middleware in this repo yet, so the
-dashboard is unauthenticated; keep it LAN-only until that exists. The wildcard
-cert is reflected only into `traefik`, `openbao` and `*-testing`, so the
-`wildcard.milco.casa` TLS secret named by the ingress does not exist in `dashy`
-and Traefik serves its default certificate.
+dashboard is unauthenticated; keep it LAN-only until that exists.
+
+The wildcard cert (`wildcard.milco.casa`) is reflected into `traefik`,
+`openbao` and `dashy` via `cert_namespaces` in `hosts/group_vars/all/main.yaml`
+(the cert-manager Ansible role, not Argo). After changing that list, apply
+the role (tag `certs` in `run.yaml`) so cert-manager updates the Secret
+annotations and reflector copies the cert into the new namespace.
 
 The AppProject is not Argo-synced (bootstrap); apply changes with
 `kubectl apply -f argo-apps/bootstrap/dashy.yaml`.

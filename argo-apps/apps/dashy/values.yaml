@@ -2,9 +2,10 @@
 # ---------- Image ----------
 image:
   repository: ghcr.io/lissy93/dashy
-  # Pinned to the chart default (tag@digest, as in external-dns); Renovate
-  # (helm-values) bumps the digest.
-  tag: latest@sha256:db56f21ecccd6cc17605d48d25ea78037b38a612cf7b5c8331f519fc98b7c2d7
+  # 4.10.4 (image created 2026-11-30T21:11:26Z, over 48h old). No version
+  # tag matched the previous latest digest sha256:db56f21e...c7b2d7.
+  # Renovate (helm-values) bumps the tag and digest.
+  tag: 4.10.4@sha256:81813f4ed4fc18dd57e2e28658c0c7224177dfba976bfcdb276f353f497ee2e3
   pullPolicy: IfNotPresent
 
 # ---------- Security (non-root recommendation) ----------
