@@ -177,13 +177,25 @@ The AppProject is not Argo-synced (bootstrap); apply changes with
 `restricted` pod security) is a generic Keycloak OIDC gate for Traefik
 forwardAuth. Provider `keycloak-oidc`, issuer
 `https://sso.clt.milco.casa/realms/homelab`, client id `oauth2-proxy`, PKCE S256.
-Sessions are cookie-only on `.clt.milco.casa` (8h, refreshed hourly). The
-upstream is `static://202`: an authenticated forwardAuth call gets 202 (allow)
-and an unauthenticated one is redirected to Keycloak. The login and callback
-live on `https://auth.clt.milco.casa/oauth2` (Ingress, wildcard cert from
-Traefik's default `tlsStore`). The image is pinned `tag@digest` (Renovate).
-Any user in the realm who can authenticate is allowed (`--email-domain=*`); add
-`--allowed-group` or a Keycloak client role restriction to narrow it.
+Sessions are cookie-only on `.clt.milco.casa` (8h, refreshed hourly,
+`Secure` and `HttpOnly`). The upstream is `static://202`: an authenticated
+forwardAuth call gets 202 (allow) and an unauthenticated one is redirected to
+Keycloak. The login and callback live on `https://auth.clt.milco.casa/oauth2`
+(Ingress, wildcard cert from Traefik's default `tlsStore`). The image is pinned
+`tag@digest` (Renovate). Access is limited to LLDAP group
+`app-oauth2-proxy-users` (`--allowed-group`, scope includes `groups`). There is
+no existing generic users group; this group is the allow-list for anything
+behind the proxy (added in `hosts/group_vars/all/lldap.yaml`). Apply the lldap
+role so the group exists, then sync the Keycloak `lldap` user federation (the
+daily full sync also picks it up).
+
+`--reverse-proxy` is on. `--trusted-proxy-ip` is the Cilium IPv4 pod CIDR
+`10.200.0.0/16` (`k8s_pod_network.ipv4`). The Service is IPv4-only so Traefik
+always connects from that range; the IPv6 pod CIDR is vault-backed and is not
+in the manifest. The CNP already limits ingress to Traefik on 4180. Kubelet
+probes are not given a `fromEntities: host`/`remote-node` rule; dashy and
+renovate-approver use the same default-deny pattern, and Cilium host firewall
+is off, so host-to-pod probes are not subject to the pod ingress policy.
 
 Protect an app: copy `argo-apps/apps/dashy/middleware.yaml` into the app
 namespace (add `traefik.io` `Middleware` to its AppProject whitelist) and set the
@@ -192,10 +204,18 @@ Ingress annotation
 Apps on other domains than `.clt.milco.casa` need their own cookie domain, so
 they are out of scope.
 
-Keycloak client (manual, not managed as code): in realm `homelab` create an
-OpenID Connect client `oauth2-proxy`, client authentication on, standard flow
-only, valid redirect URI `https://auth.clt.milco.casa/oauth2/callback`, web
-origin `https://auth.clt.milco.casa`, PKCE method S256. Copy its secret.
+Keycloak client (manual, not managed as code): in realm `homelab` create a
+confidential OpenID Connect client `oauth2-proxy` (client authentication on,
+public client off). Standard flow only (no implicit or direct access grants).
+Valid redirect URI must be exactly `https://auth.clt.milco.casa/oauth2/callback`
+(no wildcards). Web origin `https://auth.clt.milco.casa`. PKCE method S256.
+Assign the existing `groups` client scope (the realm mapper is
+`oidc-group-membership-mapper`, claim `groups`, `full.path` is `false`, so
+`--allowed-group` uses the bare name `app-oauth2-proxy-users`, not a path). Add
+an Audience mapper (`oidc-audience-mapper`) that includes `oauth2-proxy` in
+`aud` on the access token. Copy the client secret. The Keycloak role sets
+`registration_allowed: false` on the realm; re-run that role so it applies.
+
 Populate OpenBao `kv/apps/oauth2-proxy/oauth2-proxy` with `client-secret` (that
 secret) and `cookie-secret` (`openssl rand -base64 32 | tr -- "+/" "-_"`, 32
 bytes). The ExternalSecret syncs them hourly; restart the Deployment after a

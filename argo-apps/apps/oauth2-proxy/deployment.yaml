@@ -38,17 +38,23 @@ spec:
             - --provider=keycloak-oidc
             - --oidc-issuer-url=https://sso.clt.milco.casa/realms/homelab
             - --client-id=oauth2-proxy
-            - --scope=openid email profile
+            - --scope=openid email profile groups
+            - --allowed-group=app-oauth2-proxy-users
             - --email-domain=*
             - --code-challenge-method=S256
             - --redirect-url=https://auth.clt.milco.casa/oauth2/callback
             - --cookie-domain=.clt.milco.casa
             - --whitelist-domain=.clt.milco.casa
             - --cookie-secure=true
+            - --cookie-httponly=true
             - --cookie-samesite=lax
             - --cookie-expire=8h
             - --cookie-refresh=1h
             - --reverse-proxy=true
+            # Cilium clusterPoolIPv4PodCIDRList / k8s_pod_network.ipv4. The
+            # Service is IPv4-only, so Traefik always connects from this range.
+            # The IPv6 pod CIDR is vault-backed and is not listed here.
+            - --trusted-proxy-ip=10.200.0.0/16
             - --upstream=static://202
             - --skip-provider-button=true
             - --set-xauthrequest=true
