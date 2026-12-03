@@ -161,11 +161,11 @@ rule in the same change. `statusCheck` is off until auth sits in front of the
 dashboard. There is no forward-auth or SSO middleware in this repo yet, so the
 dashboard is unauthenticated; keep it LAN-only until that exists.
 
-The wildcard cert (`wildcard.milco.casa`) is reflected into `traefik`,
-`openbao` and `dashy` via `cert_namespaces` in `hosts/group_vars/all/main.yaml`
-(the cert-manager Ansible role, not Argo). After changing that list, apply
-the role (tag `certs` in `run.yaml`) so cert-manager updates the Secret
-annotations and reflector copies the cert into the new namespace.
+TLS uses Traefik's default certificate. Traefik's Helm values set
+`tlsStore.default.defaultCertificate.secretName` to `wildcard.milco.casa`
+(in the `traefik` namespace); the Ingress lists `tls.hosts` only and does
+not name a Secret, the same pattern as plex and harbor. The cert does not
+need to be reflected into `dashy`.
 
 The AppProject is not Argo-synced (bootstrap); apply changes with
 `kubectl apply -f argo-apps/bootstrap/dashy.yaml`.

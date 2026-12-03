@@ -15,7 +15,6 @@ lan_domain_cert: "wildcard.{{ lan_tld }}"
 cert_namespaces:
   - traefik
   - openbao
-  - dashy
 
 remote_users:
   - user: ansible

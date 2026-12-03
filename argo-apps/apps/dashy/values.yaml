@@ -132,6 +132,5 @@ ingress:
           - path: /
             pathType: Prefix
     tls:
-      - secretName: wildcard.milco.casa # pragma: allowlist secret
-        hosts:
+      - hosts:
           - dashy.clt.milco.casa
