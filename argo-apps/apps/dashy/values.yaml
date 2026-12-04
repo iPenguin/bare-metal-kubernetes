@@ -30,6 +30,7 @@ securityContext:
 # ---------- Service ----------
 service:
   main:
+    ipFamilyPolicy: PreferDualStack
     ports:
       main:
         port: 8080
