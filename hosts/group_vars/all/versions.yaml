@@ -16,7 +16,7 @@ cilium_cli_version: 0.20.3
 # renovate: datasource=github-releases depName=containerd/containerd
 containerd_version: 2.4.2
 # renovate: datasource=github-releases depName=cri-o/cri-o
-crio_version: 1.36.8
+crio_version: 1.37.5
 
 # renovate: datasource=github-releases depName=helm/helm
 helm_version: 3.22.1
