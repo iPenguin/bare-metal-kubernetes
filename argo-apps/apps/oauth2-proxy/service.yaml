@@ -8,8 +8,9 @@ metadata:
 spec:
   type: ClusterIP
   # IPv4 only: --trusted-proxy-ip is the IPv4 pod CIDR (see deployment).
-  ipFamilyPolicy: SingleStack
+  ipFamilyPolicy: PreferDualStack
   ipFamilies:
+    - IPv6
     - IPv4
   selector:
     app.kubernetes.io/name: oauth2-proxy
