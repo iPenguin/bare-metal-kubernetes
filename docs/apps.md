@@ -162,6 +162,10 @@ dashboard. The Ingress is behind the `dashy-oauth2-proxy` forwardAuth
 Middleware (`middleware.yaml`, see oauth2-proxy below), so the dashboard needs a
 Keycloak login. `statusCheck` can be enabled once that is live.
 
+The Service is `PreferDualStack`. `HOST` is `::` so the Node server accepts
+IPv4 and IPv6; `0.0.0.0` is IPv4-only, and Traefik returns 502 when it hits
+the pod's IPv6 endpoint. Dual-stack Services need the app to listen on `::`.
+
 The Ingress sets `ingressClassName: traefik`
 (`ingress.main.ingressClassName` in `values.yaml`). An empty class is claimed
 by Cilium's ingress controller, which bypasses Traefik's forwardAuth
