@@ -9,9 +9,10 @@
 - Claim token is OpenBao `kv/apps/plex/plex-secrets`, key `PLEX_CLAIM`. To claim:
   `kubectl -n plex port-forward svc/plex-plex-media-server 32400:32400` and open
   http://localhost:32400/web. Auth is plex.tv, not Keycloak.
-- GPU is required (`nvidia.com/gpu` + RuntimeClass `nvidia`). Affinity prefers
-  w4's RTX 3060 (`nvidia.com/gpu.product=NVIDIA-GeForce-RTX-3060-SHARED`) so w5
-  stays free for AI; it can still fall back to w5.
+- GPU is required (`nvidia.com/gpu` + RuntimeClass `nvidia`). Affinity requires
+  w4's RTX 3060 (`nvidia.com/gpu.product=NVIDIA-GeForce-RTX-3060-SHARED`), shared
+  with Ollama by time-slicing, so w5 stays free for AI. If w4 is down, Plex stays
+  Pending.
 - The ApplicationSet looks up `plex-svc.clt.milco.casa` (MetalLB IP for
   `plex-share`). That name needs the dnsmasq host-record in
   `roles/openwrt/templates/dnsmasq.conf.j2`. Apply OpenWrt DNS before the
@@ -46,6 +47,33 @@
   `kubectl scale -n ai deploy/<name> --replicas=N` survives Argo auto-sync.
 - New workloads still start at the replica count in git (usually 1).
 - Open WebUI has a PDB (`minAvailable: 1`): scaling to 0 works, but while it runs it blocks node drains.
+
+### GPUs
+
+- w4 RTX 3060 (12 GB): Ollama and Plex only, shared by time-slicing (4 slices).
+  Both require `nvidia.com/gpu.product=NVIDIA-GeForce-RTX-3060-SHARED`; the other
+  AI apps exclude it.
+- w5 RTX 5060 Ti (16 GB): everything else (ComfyUI, Forge, SwarmUI, Easy,
+  trainers).
+- Time-slicing does not partition VRAM. Ollama stays near 10.4 GiB (see
+  `OLLAMA_CONTEXT_LENGTH` in `open-webui-values.yaml`); check `nvidia-smi` on w4
+  after changing the model or context.
+
+### Ollama
+
+- Bundled in the Open WebUI release (`ai-applications-ollama`, Service `:11434`,
+  ClusterIP, IPv4 only). It serves `qwen2.5-coder:14b` for the PR reviewer and
+  Open WebUI. No Ingress; the CiliumNetworkPolicy `ollama` allows 11434 only from
+  the `renovate-reviewer` pods and Open WebUI.
+- One model resident (`OLLAMA_KEEP_ALIVE=-1`, one parallel request). Callers must
+  not send their own `keep_alive`, or they unload it.
+- The model comes from `models.pull` at pod start (about 9 GB, a few minutes on
+  first pull; the pod stays `ContainerCreating` until it finishes). Ollama cannot
+  pin a model by digest, so the tag is the pin. Models on the 100 Gi volume from
+  before (llama3, mistral, qwen3:8b) are kept; remove with `ollama rm`.
+- Replicas are ignored by Argo: `kubectl -n ai scale deploy/ai-applications-ollama --replicas=1`.
+- Pulls need egress to `registry.ollama.ai` and one Cloudflare R2 host; both are
+  named in the CiliumNetworkPolicy.
 
 ## AI trainers
 

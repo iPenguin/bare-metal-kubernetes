@@ -1,0 +1,50 @@
+---
+# Ollama (bundled in the open-webui release). Ingress on 11434 only from the PR reviewer and
+# Open WebUI. Egress is cluster DNS plus HTTPS to the Ollama registry and the one Cloudflare R2
+# host it redirects model blobs to (dd20...cloudflarestorage.com, checked 2026-12-05; if a pull
+# fails with a connect timeout, the redirect host changed).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: ollama
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/component: open-webui-ollama
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: renovate-approver
+            app.kubernetes.io/name: renovate-reviewer
+        - matchLabels:
+            io.kubernetes.pod.namespace: ai
+            app.kubernetes.io/component: open-webui
+      toPorts:
+        - ports:
+            - port: "11434"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: registry.ollama.ai
+              - matchName: dd20bb891979d25aebc8bec07b2b3bbc.r2.cloudflarestorage.com
+    - toFQDNs:
+        - matchName: registry.ollama.ai
+        - matchName: dd20bb891979d25aebc8bec07b2b3bbc.r2.cloudflarestorage.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

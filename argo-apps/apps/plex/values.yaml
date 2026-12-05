@@ -23,8 +23,8 @@ pms:
     name: plex-secrets
     key: PLEX_CLAIM
   # Hard-requires a GPU node: nvidia.com/gpu is added to limits.
-  # Affinity prefers w4's RTX 3060 so the stronger GPU on w5 stays free
-  # for AI. If w4 is full or down, it can still fall back to w5.
+  # Affinity requires w4's RTX 3060, which Plex shares with Ollama, so the
+  # GPU on w5 stays free for AI. If w4 is down Plex stays Pending.
   # To allow scheduling on w1–w3 without a GPU, set enabled: false and
   # clear runtimeClassName below (software transcode only).
   gpu:
@@ -75,16 +75,14 @@ service:
   type: ClusterIP
   port: 32400
 
-# Prefer w4's RTX 3060 (stable GFD product label, not the dynamic
-# gpu-best/gpu-slowest rankings). Still only preferred, so it can
-# fall back to w5. The GPU resource request already limits candidates
-# to GPU nodes.
+# Require w4's RTX 3060 (stable GFD product label, not the dynamic
+# gpu-best/gpu-slowest rankings). The GPU resource request already limits
+# candidates to GPU nodes.
 affinity:
   nodeAffinity:
-    preferredDuringSchedulingIgnoredDuringExecution:
-      - weight: 100
-        preference:
-          matchExpressions:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
             - key: nvidia.com/gpu.product
               operator: In
               values: ["NVIDIA-GeForce-RTX-3060-SHARED"]

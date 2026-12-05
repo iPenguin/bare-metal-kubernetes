@@ -20,6 +20,7 @@
       "managerFilePatterns": [
         "/^hosts/group_vars/all/versions\\.yaml$/",
         "/^argo-apps/apps/gitea/values\\.yaml$/",
+        "/^argo-apps/apps/ai/open-webui-values\\.yaml$/",
         "/^\\.gitea/workflows/.+\\.ya?ml$/"
       ],
       "matchStrings": [

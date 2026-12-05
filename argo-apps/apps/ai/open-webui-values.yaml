@@ -1,39 +1,65 @@
 ---
 ollama:
   enabled: true
+  # renovate: datasource=docker depName=ollama/ollama
+  image:
+    tag: "0.33.2@sha256:020e4134285e2ef4d8fd801234176de3b4faadc992a3eb06c8e66a2f9d4c4ba2"
   ollama:
     # adds the nvidia.com/gpu limit and the nvidia.com/gpu toleration to the ollama pod
     gpu:
       enabled: true
       type: 'nvidia'
       number: 1
+    # The coder model for the PR reviewer and Open WebUI. `pull` is idempotent and `run` loads it
+    # into VRAM at start. Ollama cannot pin a model by digest, so the tag is the pin: 14b is the
+    # 8.99 GB Q4_K_M build. Models already on the volume are kept (clean is off).
     models:
       pull:
-        - llama3
-        - mistral
-        - qwen3:8b
+        - qwen2.5-coder:14b
       run:
-        - llama3
+        - qwen2.5-coder:14b
   # same standard as comfy/easy: the nvidia runtime injects the driver libraries
   runtimeClassName: nvidia
   extraEnv:
     - name: NVIDIA_DRIVER_CAPABILITIES
       value: compute,utility
-  # always on the slowest gpu (labelled by the nvidia ansible role), leaving the fast ones for image gen
+    # One model, one request at a time, resident for good.
+    - name: OLLAMA_MAX_LOADED_MODELS
+      value: "1"
+    - name: OLLAMA_NUM_PARALLEL
+      value: "1"
+    - name: OLLAMA_KEEP_ALIVE
+      value: "-1"
+    # 14b Q4_K_M weights are 8.4 GiB; the q8_0 KV cache at 12288 tokens adds 1.2 GiB (48 layers,
+    # 8 KV heads, head dim 128: about 102 KiB per token). With compute buffers and the CUDA
+    # context the pod uses about 10.4 GiB of the 12 GiB card, leaving room for Plex transcodes.
+    # Raising this to 16384 costs about 0.4 GiB more.
+    - name: OLLAMA_CONTEXT_LENGTH
+      value: "12288"
+    - name: OLLAMA_FLASH_ATTENTION
+      value: "1"
+    - name: OLLAMA_KV_CACHE_TYPE
+      value: q8_0
+  # The 3060 (12 GB) is shared by time-slicing with Plex and nothing else: the other GPU apps
+  # stay off it. Matches the stable GFD product label, not the gpu-best/gpu-slowest ranking.
   affinity:
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
         nodeSelectorTerms:
         - matchExpressions:
-          - key: clt.milco.casa/gpu-slowest
+          - key: nvidia.com/gpu.product
             operator: In
             values:
-            - "true"
+            - NVIDIA-GeForce-RTX-3060-SHARED
   resources:
     limits:
+      cpu: "8"
       memory: 16Gi
     requests:
-      memory: 1Gi
+      cpu: "1"
+      memory: 4Gi
+  # The chart's Service is single-stack IPv4 and OLLAMA_HOST is 0.0.0.0, so they agree. Make the
+  # Service dual-stack only together with OLLAMA_HOST=[::]:11434.
   persistentVolume:
     enabled: true
     size: 100Gi

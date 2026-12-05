@@ -10,6 +10,7 @@ resources:
   - filebrowser-secrets.yaml
   - forge.yaml
   - ingress.yaml
+  - ollama-network-policy.yaml
   - open-webui-secrets.yaml
   - sd-scripts.yaml
   - swarmui.yaml
