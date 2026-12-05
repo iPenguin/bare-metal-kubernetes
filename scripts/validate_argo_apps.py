@@ -26,6 +26,7 @@ network. Stdlib and PyYAML only.
 from __future__ import annotations
 
 import argparse
+import ast
 import copy
 import glob
 import os
@@ -484,6 +485,77 @@ def kubeconform_command(kube_version: str, strict: bool, cache: Path | None = No
 APPROVER_NS = "renovate-approver"
 
 
+# <namespace>/<name> Ingresses allowed to omit or use a non-traefik class.
+# Keep in sync with variables.exceptions in
+# argo-apps/apps/utils/ingress-class-policy.yaml (enforced by
+# check_ingress_class_policy and the unit test).
+INGRESS_CLASS_EXCEPTIONS: frozenset[str] = frozenset()
+INGRESS_CLASS_POLICY = "ingress-class-traefik"
+INGRESS_CLASS_REQUIRED = "traefik"
+
+
+def parse_cel_string_list(expr: object) -> frozenset[str]:
+    """Parse a CEL list of strings, as written in a VAP variable expression."""
+    if not isinstance(expr, str):
+        raise ValidationError(f"CEL list must be a string, got {type(expr).__name__}")
+    raw = expr.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+        raw = raw[1:-1]
+    try:
+        data = ast.literal_eval(raw)
+    except (SyntaxError, ValueError) as exc:
+        raise ValidationError(f"cannot parse CEL string list {expr!r}") from exc
+    if not isinstance(data, list) or not all(isinstance(item, str) for item in data):
+        raise ValidationError(f"CEL string list must be a list of strings, got {expr!r}")
+    return frozenset(data)
+
+
+def policy_exception_list(doc: dict) -> frozenset[str]:
+    for var in (doc.get("spec") or {}).get("variables") or []:
+        if isinstance(var, dict) and var.get("name") == "exceptions":
+            return parse_cel_string_list(var.get("expression"))
+    raise ValidationError(f"{INGRESS_CLASS_POLICY}: missing variables.exceptions")
+
+
+def check_ingress_class_policy(text: str, label: str) -> None:
+    """The VAP exception list must match INGRESS_CLASS_EXCEPTIONS."""
+    for doc in yaml.safe_load_all(text):
+        if not isinstance(doc, dict) or doc.get("kind") != "ValidatingAdmissionPolicy":
+            continue
+        if (doc.get("metadata") or {}).get("name") != INGRESS_CLASS_POLICY:
+            continue
+        got = policy_exception_list(doc)
+        if got != INGRESS_CLASS_EXCEPTIONS:
+            raise ValidationError(
+                f"{label}: {INGRESS_CLASS_POLICY} exceptions {sorted(got)} != "
+                f"INGRESS_CLASS_EXCEPTIONS {sorted(INGRESS_CLASS_EXCEPTIONS)}"
+            )
+
+
+def check_ingress_class(
+    text: str,
+    label: str,
+    exceptions: frozenset[str] | None = None,
+) -> None:
+    """Rendered Ingress objects must set spec.ingressClassName to traefik."""
+    allowed = INGRESS_CLASS_EXCEPTIONS if exceptions is None else exceptions
+    for doc in yaml.safe_load_all(text):
+        if not isinstance(doc, dict) or doc.get("kind") != "Ingress":
+            continue
+        name = (doc.get("metadata") or {}).get("name") or "unnamed"
+        ns = (doc.get("metadata") or {}).get("namespace")
+        key = f"{ns}/{name}" if ns else None
+        if key and key in allowed:
+            continue
+        cls = (doc.get("spec") or {}).get("ingressClassName")
+        if cls != INGRESS_CLASS_REQUIRED:
+            where = f"{ns}/{name}" if ns else name
+            raise ValidationError(
+                f"{label}: Ingress {where} must set spec.ingressClassName to "
+                f"{INGRESS_CLASS_REQUIRED}, got {cls!r}"
+            )
+
+
 def check_approver_services(text: str, label: str) -> None:
     """Services in the renovate-approver namespace must stay ClusterIP."""
     for doc in yaml.safe_load_all(text):
@@ -502,6 +574,8 @@ def check_approver_services(text: str, label: str) -> None:
 
 def check(rendered: Rendered, kube_version: str, tmp: Path) -> str:
     check_approver_services(rendered.text, rendered.label)
+    check_ingress_class(rendered.text, rendered.label)
+    check_ingress_class_policy(rendered.text, rendered.label)
     cache = tmp / "kubeconform-cache"
     cache.mkdir(parents=True, exist_ok=True)
     out = run(kubeconform_command(kube_version, rendered.strict, cache), stdin=rendered.text, tmp=tmp)

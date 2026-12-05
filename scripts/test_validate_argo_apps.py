@@ -394,3 +394,115 @@ spec:
             v.check_approver_services(text, "demo")
         self.assertIn("ClusterIP", str(ctx.exception))
         self.assertIn("NodePort", str(ctx.exception))
+
+class IngressClassTests(unittest.TestCase):
+    def test_traefik_class_is_ok(self):
+        text = """
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dashy
+  namespace: dashy
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: dashy.clt.milco.casa
+"""
+        v.check_ingress_class(text, "demo")
+
+    def test_other_kinds_and_empty_docs_are_ignored(self):
+        text = """
+apiVersion: v1
+kind: Service
+metadata:
+  name: dashy
+spec:
+  type: ClusterIP
+---
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: oauth2-proxy
+spec:
+  ingressClassName: traefik
+"""
+        v.check_ingress_class(text, "demo")
+
+    def test_missing_class_fails(self):
+        text = """
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dashy
+  namespace: dashy
+spec:
+  rules:
+    - host: dashy.clt.milco.casa
+"""
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.check_ingress_class(text, "demo")
+        self.assertIn("traefik", str(ctx.exception))
+        self.assertIn("dashy/dashy", str(ctx.exception))
+
+    def test_empty_class_fails(self):
+        text = """
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: unclassed
+spec:
+  ingressClassName: ""
+"""
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.check_ingress_class(text, "demo")
+        self.assertIn("unclassed", str(ctx.exception))
+        self.assertIn("traefik", str(ctx.exception))
+
+    def test_non_traefik_class_fails(self):
+        text = """
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dashy
+  namespace: dashy
+spec:
+  ingressClassName: cilium
+"""
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.check_ingress_class(text, "demo")
+        self.assertIn("traefik", str(ctx.exception))
+        self.assertIn("cilium", str(ctx.exception))
+        self.assertIn("dashy/dashy", str(ctx.exception))
+
+    def test_exception_pair_allows_other_class(self):
+        text = """
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: special
+  namespace: tools
+spec:
+  ingressClassName: cilium
+"""
+        v.check_ingress_class(text, "demo", frozenset({"tools/special"}))
+
+    def test_exception_does_not_match_name_alone(self):
+        text = """
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: special
+  namespace: other
+spec:
+  ingressClassName: cilium
+"""
+        with self.assertRaises(v.ValidationError):
+            v.check_ingress_class(text, "demo", frozenset({"tools/special"}))
+
+    def test_exception_list_matches_policy(self):
+        path = v.ROOT / "argo-apps/apps/utils/ingress-class-policy.yaml"
+        docs = [d for d in yaml.safe_load_all(path.read_text()) if isinstance(d, dict)]
+        policy = next(d for d in docs if d.get("kind") == "ValidatingAdmissionPolicy")
+        self.assertEqual(v.INGRESS_CLASS_EXCEPTIONS, v.policy_exception_list(policy))
+        v.check_ingress_class_policy(path.read_text(), "policy")

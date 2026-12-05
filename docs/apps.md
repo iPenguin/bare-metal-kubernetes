@@ -174,6 +174,27 @@ need to be reflected into `dashy`.
 The AppProject is not Argo-synced (bootstrap); apply changes with
 `kubectl apply -f argo-apps/bootstrap/dashy.yaml`.
 
+## Ingress
+
+Every Ingress sets `spec.ingressClassName: traefik`. Traefik is the cluster
+ingress controller. Cilium's ingress controller stays installed
+(`ingressController.enabled: true` in
+`roles/cilium/templates/cilium-values.yaml.j2`) but is not the default
+(`default: false`), so a missing class is not claimed by Cilium envoy and
+Traefik middlewares are not skipped. Nothing uses IngressClass `cilium`;
+setting `enabled: false` would also free the `cilium-ingress` LoadBalancer
+and is a separate choice.
+
+ValidatingAdmissionPolicy `ingress-class-traefik`
+(`argo-apps/apps/utils/ingress-class-policy.yaml`) requires
+`ingressClassName: traefik` unless the Ingress is on the policy's exception
+list as `<namespace>/<name>` (empty; kept in sync with
+`INGRESS_CLASS_EXCEPTIONS` in `scripts/validate_argo_apps.py`). The binding
+is Warn and Audit until every live Ingress already has the class. Flipping
+`validationActions` to `[Deny]` is a follow-up after that.
+`scripts/validate_argo_apps.py` fails any rendered Ingress whose
+`ingressClassName` is not `traefik`, with the same exception list.
+
 ## oauth2-proxy
 
 `argo-apps/apps/oauth2-proxy` (plain manifests, own namespace and AppProject,
@@ -239,7 +260,7 @@ checks the output with `kubeconform` at the cluster `kubernetes_version`. Core k
 yannh/kubernetes-json-schema (`K8S_SCHEMA_REF`) and CRDs use datreeio/CRDs-catalog
 (`CRD_CATALOG_REF`), each pinned by commit and bumped by hand when a schema is missing
 or stale; a moving catalog would fail unrelated PRs, so these are not Renovate-managed.
-Repo-owned manifests and the appsets are `-strict`; third-party chart output is not.
+Repo-owned manifests and the appsets are `-strict`; third-party chart output is not. It also fails any rendered Ingress whose `spec.ingressClassName` is not `traefik` (same `<namespace>/<name>` exception list as the VAP).
 
 Run it locally with `helm`, `kustomize` and `kubeconform` on PATH (versions are pinned in
 `.gitea/workflows/pr-checks.yaml`): `python3 scripts/validate_argo_apps.py`
