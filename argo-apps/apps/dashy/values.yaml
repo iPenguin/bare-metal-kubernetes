@@ -121,10 +121,12 @@ workload:
                 - node
                 - /app/services/healthcheck
 
-# ---------- Ingress (optional) ----------
+# ---------- Ingress ----------
 ingress:
   main:
     enabled: true
+    # Empty class is claimed by Cilium, which bypasses Traefik forwardAuth.
+    ingressClassName: traefik
     annotations:
       external-dns.alpha.kubernetes.io/hostname: "dashy.clt.milco.casa"
       traefik.ingress.kubernetes.io/router.middlewares: dashy-oauth2-proxy@kubernetescrd
