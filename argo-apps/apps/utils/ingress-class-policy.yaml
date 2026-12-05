@@ -1,11 +1,13 @@
 ---
-# Every Ingress must set spec.ingressClassName: traefik, unless its namespace
-# or name is on the exception lists below (keep those empty unless a
-# documented Ingress must use another class). Cilium is not the default
-# IngressClass; a missing class used to be claimed by Cilium envoy, which
-# skips Traefik middlewares. This policy does not depend on any webhook or
-# service. The binding is Warn and Audit until every live Ingress already
-# has the class; flip validationActions to [Deny] after that.
+# Every Ingress must set spec.ingressClassName: traefik, unless its
+# <namespace>/<name> is on the exception list below (keep that empty unless a
+# documented Ingress must use another class). The list must match
+# INGRESS_CLASS_EXCEPTIONS in scripts/validate_argo_apps.py. Cilium is not
+# the default IngressClass; a missing class used to be claimed by Cilium
+# envoy, which skips Traefik middlewares. This policy does not depend on any
+# webhook or service. The binding is Warn and Audit until every live Ingress
+# already has the class; flipping validationActions to [Deny] is a follow-up
+# after that.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -19,16 +21,13 @@ spec:
         operations: ['CREATE', 'UPDATE']
         resources: ['ingresses']
   variables:
-    - name: exceptionNamespaces
-      expression: '[]'
-    - name: exceptionNames
+    - name: exceptions
       expression: '[]'
   validations:
     - expression: >-
-        object.metadata.namespace in variables.exceptionNamespaces ||
-        object.metadata.name in variables.exceptionNames ||
+        (request.namespace + '/' + object.metadata.name) in variables.exceptions ||
         (has(object.spec.ingressClassName) &&
         object.spec.ingressClassName == 'traefik')
       message: >-
-        Ingress ingressClassName must be traefik, unless the namespace or name
-        is on the ingress-class-traefik exception lists.
+        Ingress ingressClassName must be traefik, unless the Ingress is on the
+        ingress-class-traefik exception list as <namespace>/<name>.
