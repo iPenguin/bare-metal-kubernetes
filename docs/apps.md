@@ -162,7 +162,10 @@ dashboard. The Ingress is behind the `dashy-oauth2-proxy` forwardAuth
 Middleware (`middleware.yaml`, see oauth2-proxy below), so the dashboard needs a
 Keycloak login. `statusCheck` can be enabled once that is live.
 
-TLS uses Traefik's default certificate. Traefik's Helm values set
+The Ingress sets `ingressClassName: traefik`
+(`ingress.main.ingressClassName` in `values.yaml`). An empty class is claimed
+by Cilium's ingress controller, which bypasses Traefik's forwardAuth
+middleware. TLS uses Traefik's default certificate. Traefik's Helm values set
 `tlsStore.default.defaultCertificate.secretName` to `wildcard.milco.casa`
 (in the `traefik` namespace); the Ingress lists `tls.hosts` only and does
 not name a Secret, the same pattern as plex and harbor. The cert does not
@@ -204,17 +207,21 @@ Ingress annotation
 Apps on other domains than `.clt.milco.casa` need their own cookie domain, so
 they are out of scope.
 
-Keycloak client (manual, not managed as code): in realm `homelab` create a
-confidential OpenID Connect client `oauth2-proxy` (client authentication on,
-public client off). Standard flow only (no implicit or direct access grants).
+Keycloak client (manual, not managed as code): in realm `homelab` create an
+OpenID Connect client `oauth2-proxy`. Under Capability config, turn Client
+authentication on (that is what makes the client confidential, and it is
+separate from the grant types). The client secret then appears on the
+Credentials tab (Client authenticator: Client Id and Secret). Leave only
+Standard flow checked; leave implicit and direct access grants off.
 Valid redirect URI must be exactly `https://auth.clt.milco.casa/oauth2/callback`
 (no wildcards). Web origin `https://auth.clt.milco.casa`. PKCE method S256.
 Assign the existing `groups` client scope (the realm mapper is
 `oidc-group-membership-mapper`, claim `groups`, `full.path` is `false`, so
 `--allowed-group` uses the bare name `app-oauth2-proxy-users`, not a path). Add
 an Audience mapper (`oidc-audience-mapper`) that includes `oauth2-proxy` in
-`aud` on the access token. Copy the client secret. The Keycloak role sets
-`registration_allowed: false` on the realm; re-run that role so it applies.
+`aud` on the access token. Copy the client secret from the Credentials tab.
+The Keycloak role sets `registration_allowed: false` on the realm; re-run that
+role so it applies.
 
 Populate OpenBao `kv/apps/oauth2-proxy/oauth2-proxy` with `client-secret` (that
 secret) and `cookie-secret` (`openssl rand -base64 32 | tr -- "+/" "-_"`, 32
