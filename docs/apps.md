@@ -174,6 +174,25 @@ need to be reflected into `dashy`.
 The AppProject is not Argo-synced (bootstrap); apply changes with
 `kubectl apply -f argo-apps/bootstrap/dashy.yaml`.
 
+## Ingress
+
+Every Ingress sets `spec.ingressClassName: traefik`. Traefik is the cluster
+ingress controller. Cilium's ingress controller stays installed
+(`ingressController.enabled: true` in
+`roles/cilium/templates/cilium-values.yaml.j2`) but is not the default
+(`default: false`), so a missing class is not claimed by Cilium envoy and
+Traefik middlewares are not skipped. Nothing uses IngressClass `cilium`;
+setting `enabled: false` would also free the `cilium-ingress` LoadBalancer
+and is a separate choice.
+
+ValidatingAdmissionPolicy `ingress-class-traefik`
+(`argo-apps/apps/utils/ingress-class-policy.yaml`) requires
+`ingressClassName: traefik` unless the Ingress namespace or name is on the
+policy's exception lists (empty). The binding is Warn and Audit until every
+live Ingress already has the class; then flip `validationActions` to
+`[Deny]`. `scripts/validate_argo_apps.py` fails any rendered Ingress with no
+`ingressClassName`.
+
 ## oauth2-proxy
 
 `argo-apps/apps/oauth2-proxy` (plain manifests, own namespace and AppProject,

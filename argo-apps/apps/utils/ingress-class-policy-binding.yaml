@@ -1,0 +1,11 @@
+---
+# Binds ingress-class-traefik (ingress-class-policy.yaml) cluster-wide.
+# Warn and Audit: live dashy still has no class. Switch to [Deny] once every
+# live Ingress has ingressClassName: traefik.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: ingress-class-traefik
+spec:
+  policyName: ingress-class-traefik
+  validationActions: [Audit, Warn]

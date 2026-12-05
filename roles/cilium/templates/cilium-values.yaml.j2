@@ -16,7 +16,9 @@ gatewayAPI:
 
 ingressController:
   enabled: true
-  default: true
+  # Not the cluster default. Cilium as default claims any Ingress without a
+  # class and skips Traefik middlewares (that is how dashy lost forwardAuth).
+  default: false
   loadbalancerMode: dedicated
   defaultSecretNamespace: cert-manager
   defaultSecretName: {{ lan_domain_cert }}

@@ -1,0 +1,34 @@
+---
+# Every Ingress must set spec.ingressClassName: traefik, unless its namespace
+# or name is on the exception lists below (keep those empty unless a
+# documented Ingress must use another class). Cilium is not the default
+# IngressClass; a missing class used to be claimed by Cilium envoy, which
+# skips Traefik middlewares. This policy does not depend on any webhook or
+# service. The binding is Warn and Audit until every live Ingress already
+# has the class; flip validationActions to [Deny] after that.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: ingress-class-traefik
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['networking.k8s.io']
+        apiVersions: ['v1']
+        operations: ['CREATE', 'UPDATE']
+        resources: ['ingresses']
+  variables:
+    - name: exceptionNamespaces
+      expression: '[]'
+    - name: exceptionNames
+      expression: '[]'
+  validations:
+    - expression: >-
+        object.metadata.namespace in variables.exceptionNamespaces ||
+        object.metadata.name in variables.exceptionNames ||
+        (has(object.spec.ingressClassName) &&
+        object.spec.ingressClassName == 'traefik')
+      message: >-
+        Ingress ingressClassName must be traefik, unless the namespace or name
+        is on the ingress-class-traefik exception lists.

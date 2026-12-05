@@ -394,3 +394,67 @@ spec:
             v.check_approver_services(text, "demo")
         self.assertIn("ClusterIP", str(ctx.exception))
         self.assertIn("NodePort", str(ctx.exception))
+
+class IngressClassTests(unittest.TestCase):
+    def test_named_class_is_ok(self):
+        text = """
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dashy
+  namespace: dashy
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: dashy.clt.milco.casa
+"""
+        v.check_ingress_class(text, "demo")
+
+    def test_other_kinds_and_empty_docs_are_ignored(self):
+        text = """
+apiVersion: v1
+kind: Service
+metadata:
+  name: dashy
+spec:
+  type: ClusterIP
+---
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: oauth2-proxy
+spec:
+  ingressClassName: traefik
+"""
+        v.check_ingress_class(text, "demo")
+
+    def test_missing_class_fails(self):
+        text = """
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dashy
+  namespace: dashy
+spec:
+  rules:
+    - host: dashy.clt.milco.casa
+"""
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.check_ingress_class(text, "demo")
+        self.assertIn("ingressClassName", str(ctx.exception))
+        self.assertIn("dashy/dashy", str(ctx.exception))
+
+    def test_empty_class_fails(self):
+        text = """
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: unclassed
+spec:
+  ingressClassName: ""
+"""
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.check_ingress_class(text, "demo")
+        self.assertIn("unclassed", str(ctx.exception))
+        self.assertIn("ingressClassName", str(ctx.exception))
