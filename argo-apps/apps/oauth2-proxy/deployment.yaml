@@ -51,9 +51,11 @@ spec:
             - --cookie-expire=8h
             - --cookie-refresh=1h
             - --reverse-proxy=true
-            # Cilium clusterPoolIPv4PodCIDRList / k8s_pod_network.ipv4. The
-            # Service is IPv4-only, so Traefik always connects from this range.
-            # The IPv6 pod CIDR is vault-backed and is not listed here.
+            # Cilium clusterPoolIPv4PodCIDRList / k8s_pod_network.ipv4.
+            # Keep the Service IPv4-only so Traefik connects from this range.
+            # The IPv6 pod CIDR is vault-backed and is not listed here; if
+            # Traefik connects from IPv6, X-Forwarded-* is ignored and the
+            # post-login redirect falls back to /.
             - --trusted-proxy-ip=10.200.0.0/16
             - --upstream=static://202
             - --skip-provider-button=true
