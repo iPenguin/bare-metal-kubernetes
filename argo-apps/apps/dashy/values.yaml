@@ -99,7 +99,11 @@ workload:
         main:
           env:
             NODE_ENV: production
-            HOST: "0.0.0.0"
+            # PreferDualStack Services publish IPv6 endpoints. Bind "::" so
+            # Node accepts IPv4-mapped and IPv6; "0.0.0.0" is IPv4-only and
+            # Traefik 502s on the IPv6 backend. 4.10.4 healthcheck.js probes
+            # HOST and succeeds against "::" on Linux.
+            HOST: "::"
             PORT: "8080"
           probes:
             liveness:
