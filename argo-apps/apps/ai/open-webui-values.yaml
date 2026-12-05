@@ -1,8 +1,8 @@
 ---
 ollama:
   enabled: true
-  # renovate: datasource=docker depName=ollama/ollama
   image:
+    # renovate: datasource=docker depName=ollama/ollama
     tag: "0.33.2@sha256:020e4134285e2ef4d8fd801234176de3b4faadc992a3eb06c8e66a2f9d4c4ba2"
   ollama:
     # adds the nvidia.com/gpu limit and the nvidia.com/gpu toleration to the ollama pod
@@ -20,6 +20,18 @@ ollama:
         - qwen2.5-coder:14b
   # same standard as comfy/easy: the nvidia runtime injects the driver libraries
   runtimeClassName: nvidia
+  serviceAccount:
+    automount: false
+  # drop ALL, no privilege escalation, RuntimeDefault seccomp. Not readOnlyRootFilesystem:
+  # Ollama writes models under /root/.ollama (the PVC) and may also write elsewhere on
+  # the image filesystem during a pull; that was not verified with a live pull.
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: RuntimeDefault
   extraEnv:
     - name: NVIDIA_DRIVER_CAPABILITIES
       value: compute,utility

@@ -63,8 +63,9 @@
 
 - Bundled in the Open WebUI release (`ai-applications-ollama`, Service `:11434`,
   ClusterIP, IPv4 only). It serves `qwen2.5-coder:14b` for the PR reviewer and
-  Open WebUI. No Ingress; the CiliumNetworkPolicy `ollama` allows 11434 only from
-  the `renovate-reviewer` pods and Open WebUI.
+  Open WebUI. No Ingress; the CiliumNetworkPolicy `ollama` allows 11434 from
+  Open WebUI in full, and from `renovate-reviewer` only as POST `/api/chat` and
+  `/api/generate` (Cilium L7).
 - One model resident (`OLLAMA_KEEP_ALIVE=-1`, one parallel request). Callers must
   not send their own `keep_alive`, or they unload it.
 - The model comes from `models.pull` at pod start (about 9 GB, a few minutes on
