@@ -7,10 +7,12 @@ metadata:
     app.kubernetes.io/name: oauth2-proxy
 spec:
   type: ClusterIP
-  # IPv4 only: --trusted-proxy-ip is the IPv4 pod CIDR (see deployment).
-  ipFamilyPolicy: PreferDualStack
+  # IPv4 only. --trusted-proxy-ip is the IPv4 pod CIDR (see deployment).
+  # Do not set PreferDualStack: Traefik would connect from the vault-backed
+  # IPv6 pod CIDR, X-Forwarded-* would be ignored, and post-login rd
+  # would fall back to /.
+  ipFamilyPolicy: SingleStack
   ipFamilies:
-    - IPv6
     - IPv4
   selector:
     app.kubernetes.io/name: oauth2-proxy

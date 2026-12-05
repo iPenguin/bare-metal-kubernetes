@@ -218,9 +218,13 @@ role so the group exists, then sync the Keycloak `lldap` user federation (the
 daily full sync also picks it up).
 
 `--reverse-proxy` is on. `--trusted-proxy-ip` is the Cilium IPv4 pod CIDR
-`10.200.0.0/16` (`k8s_pod_network.ipv4`). The Service is IPv4-only so Traefik
-always connects from that range; the IPv6 pod CIDR is vault-backed and is not
-in the manifest. The CNP already limits ingress to Traefik on 4180. Kubelet
+`10.200.0.0/16` (`k8s_pod_network.ipv4`). The Service is IPv4-only
+(`SingleStack`) so Traefik always connects from that range. oauth2-proxy
+v7.15.6 trusts `X-Forwarded-Host` and `X-Forwarded-Uri` only for those
+callers; without them the post-login redirect is `/` and the browser stays
+on `auth.clt.milco.casa`. The IPv6 pod CIDR is vault-backed and is not in
+the manifest, so do not set `PreferDualStack` on this Service. The CNP
+already limits ingress to Traefik on 4180. Kubelet
 probes are not given a `fromEntities: host`/`remote-node` rule; dashy and
 renovate-approver use the same default-deny pattern, and Cilium host firewall
 is off, so host-to-pod probes are not subject to the pod ingress policy.
