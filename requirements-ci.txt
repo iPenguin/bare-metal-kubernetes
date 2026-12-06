@@ -3,7 +3,7 @@
 #   pip install --require-hashes -r requirements-ci.lock
 # Regenerate the lock (do not bump the pins below):
 #   pip-compile --generate-hashes -o requirements-ci.lock requirements-ci.txt
-ansible-core==2.21.6
+ansible-core==2.21.7
 ansible-lint==26.11.1
 detect-secrets==1.5.0
 pre-commit==4.7.0
