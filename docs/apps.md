@@ -402,9 +402,10 @@ digest and SHA tokens are replaced with `<digest>` before that token
 check. Joined field
 groups are checked for those prefixes only, so a prefix spread across
 findings is still caught. Approval-like phrases
-including approve, approval, approves, LGTM, safe/OK to merge, and
-"no issues" are redacted. Findings are fenced after they are capped, so
-the closing fence always survives the 1500-character comment budget.
+including approve, approval, approves, LGTM, safe/OK to merge,
+"no issues", and `Risk: Low|Medium|High` are redacted. Findings are
+fenced after they are capped, so the closing fence always survives
+the 1500-character comment budget.
 Reviewer output is also passed through `clean()` and `inert()` and is
 never used for approval. If the reviewer is down the comment says
 `unavailable` and the rating and approvals are unchanged. The job store

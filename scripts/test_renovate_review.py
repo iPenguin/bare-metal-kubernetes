@@ -1491,7 +1491,36 @@ rook_version: 1.20.10
         self.assertTrue(fenced.startswith("````"))
         self.assertTrue(fenced.endswith("````"))
 
+    def test_risk_label_in_model_text_is_redacted_header_and_table_stay(self):
+        got = rr.sanitize_security({
+            "severity": "medium",
+            "stance": "Risk: Low for this bump, no other notes",
+            "findings": [{
+                "file": "values.yaml", "line": 3, "severity": "medium",
+                "message": "risk:  high if the chart also changes defaults",
+            }],
+        })
+        self.assertIsNotNone(got)
+        self.assertNotRegex(got["stance"], r"(?i)risk:\s*(low|medium|high)")
+        self.assertNotRegex(got["findings"][0]["message"], r"(?i)risk:\s*(low|medium|high)")
+        self.assertIn("redacted", got["stance"])
+        self.assertIn("redacted", got["findings"][0]["message"])
+        text = rr.format_security(got)
+        files = ["argo-apps/a.yaml"]
+        body = rr.render(SHA, rating(table("| a | patch | `1.0.0` → `1.0.1` |"), files),
+                         files, GREEN, SIGNED, "1", security=text)
+        heading = "**" + rr.SECURITY_HEADING + "**"
+        _, section = body.split(heading, 1)
+        section = section.split("**To complete the update**", 1)[0]
+        self.assertNotRegex(section, r"(?i)risk:\s*(low|medium|high)")
+        self.assertIn("redacted", section)
+        self.assertIn("### Risk: Low\n", body)
+        self.assertIn("| Component | Change | Risk | Why |", body)
+        self.assertIn("| `a` | `1.0.0` → `1.0.1` (patch) | Low |", body)
+        self.assertLess(body.index("### Risk: Low"), body.index(heading))
+
     def test_format_security_keeps_closing_fence_under_cap(self):
+
         findings = [{
             "file": f"file{i}.yaml", "line": i, "severity": "high",
             "message": "possible issue in this manifest path listed here",

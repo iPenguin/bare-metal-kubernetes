@@ -782,7 +782,8 @@ KEYISH_PREFIX = re.compile(
 )
 APPROVAL_PHRASE = re.compile(
     r"(?i)\b(approvable|approves|approval|safe[- ]to[- ]merge|ok[- ]to[- ]merge|"
-    r"approved|approve|lgtm|no[- ]issues)\b"
+    r"approved|approve|lgtm|no[- ]issues)\b|"
+    r"risk:\s*(low|medium|high)\b"
 )
 SECURITY_HEADING = "Security review (advisory, LLM output, untrusted, not a gate)"
 # Applied before punctuation is stripped so image@sha256:<hex> matches.
