@@ -1,11 +1,13 @@
 """Tests for renovate_review.py: python3 -m unittest discover -s scripts -p 'test_*.py'"""
 from __future__ import annotations
 
+import sys
 import unittest
 import urllib.error
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "argo-apps" / "apps" / "renovate-approver"))
 import renovate_review as rr
 
 REPO = "homelab/bare-metal-kubernetes"
@@ -1515,15 +1517,6 @@ class Sweep(unittest.TestCase):
 
 
 class ApproverManifests(unittest.TestCase):
-    def test_cronjob_script_copy_matches(self):
-        root = Path(__file__).resolve().parents[1]
-        src = root / "scripts" / "renovate_review.py"
-        copy = root / "argo-apps" / "apps" / "renovate-approver" / "renovate_review.py"
-        self.assertEqual(src.read_bytes(), copy.read_bytes())
-        reviewer = root / "scripts" / "renovate_reviewer.py"
-        reviewer_copy = root / "argo-apps" / "apps" / "renovate-approver" / "renovate_reviewer.py"
-        self.assertEqual(reviewer.read_bytes(), reviewer_copy.read_bytes())
-
     def test_budget_env_is_below_pod_deadline(self):
         root = Path(__file__).resolve().parents[1]
         text = (root / "argo-apps" / "apps" / "renovate-approver" / "cronjob.yaml").read_text()

@@ -5,12 +5,14 @@ from __future__ import annotations
 import base64
 import difflib
 import json
+import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import urllib.error
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "argo-apps" / "apps" / "renovate-approver"))
 import renovate_fixup as fx
 import renovate_review as rr
 import renovate_reviewer as rev
@@ -628,16 +630,12 @@ class Manifests(unittest.TestCase):
     root = Path(__file__).resolve().parents[1]
     app = root / "argo-apps" / "apps" / "renovate-approver"
 
-    def test_script_copy_matches(self):
-        self.assertEqual((self.root / "scripts" / "renovate_fixup.py").read_bytes(),
-                         (self.app / "renovate_fixup.py").read_bytes())
-
     def test_cronjob_ships_suspended_and_outlives_the_model_call(self):
         text = (self.app / "cronjob-fixup.yaml").read_text()
         self.assertIn("suspend: true", text)
         self.assertIn("activeDeadlineSeconds: 600", text)
         self.assertGreater(600, fx.TIMEOUT + 120)
-        self.assertNotIn("keep_alive", (self.root / "scripts" / "renovate_fixup.py").read_text())
+        self.assertNotIn("keep_alive", (self.app / "renovate_fixup.py").read_text())
 
     def test_ollama_policy_allows_fixup_chat_only(self):
         text = (self.root / "argo-apps" / "apps" / "ai" / "ollama-network-policy.yaml").read_text()

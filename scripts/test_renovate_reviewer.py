@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 from urllib.request import Request, urlopen
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "argo-apps" / "apps" / "renovate-approver"))
 import renovate_reviewer as rev
 
 SHA = "a" * 40
