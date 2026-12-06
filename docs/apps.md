@@ -348,7 +348,7 @@ push to GitHub.
 ### Renovate review
 
 The approver CronJob `argo-apps/apps/renovate-approver` is the single
-commenter. Every 15 minutes it runs `scripts/renovate_review.py --mode approve`
+commenter. Every 15 minutes it runs `argo-apps/apps/renovate-approver/renovate_review.py --mode approve`
 from a ConfigMap, in a digest-pinned `python` image, with the `svc_approver`
 token from OpenBao `kv/apps/renovate-approver/gitea-token`, key `token`, as
 `GITEA_TOKEN_BOT`. It sweeps every open PR and posts or updates one sticky
@@ -464,7 +464,7 @@ issues, which is enough to comment on any PR in this repo.
   the reviewer Deployment `replicas: 0`. The Actions comment workflow is
   retired; its repo secret and variable were removed.
 - Local dry run (prints the would-be comments, posts nothing):
-  `python3 scripts/renovate_review.py --dry-run --token-file <read-only token file>`.
+  `python3 argo-apps/apps/renovate-approver/renovate_review.py --dry-run --token-file <read-only token file>`.
   Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 
 The reviewer Deployment uses the same pinned `python` image as the
@@ -489,7 +489,7 @@ no `github.ref == master` job guard); tightening that is a separate stream.
 ### Renovate fix-up
 
 CronJob `renovate-fixup` (same namespace, every 15 minutes at :07, shipped
-`suspend: true`) runs `scripts/renovate_fixup.py` in the approver's
+`suspend: true`) runs `argo-apps/apps/renovate-approver/renovate_fixup.py` in the approver's
 digest-pinned `python` image. It imports the approver's rubric and Gitea
 client and the reviewer's Ollama client from their ConfigMaps (projected
 volume), and holds only `svc_fixup`'s token from OpenBao
@@ -580,7 +580,7 @@ volume), and holds only `svc_fixup`'s token from OpenBao
   HomelabSecBot has cleared the patch checks.
 - Local dry run (prints the patch, writes nothing; needs Ollama on
   `OLLAMA_URL`, for example a port-forward):
-  `OLLAMA_URL=http://127.0.0.1:11434 python3 scripts/renovate_fixup.py --dry-run --pr <n> --token-file <read-only token file>`.
+  `OLLAMA_URL=http://127.0.0.1:11434 python3 argo-apps/apps/renovate-approver/renovate_fixup.py --dry-run --pr <n> --token-file <read-only token file>`.
 
 ## Test apps
 
