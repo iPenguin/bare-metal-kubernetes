@@ -389,17 +389,26 @@ that overflow check is unproven until the canary. The timeout is 120s
 (`REVIEWER_TIMEOUT_SECONDS`); a 7.7k-token review took 25s on the 3060.
 **Model ratings (shadow week, display only).** The same call rates each
 component (up to 10, named by the approver) `Low`, `Medium` or `High` in the
-structured `components` array (`name`, `risk`, `why`). Names and version
+structured `components` array (`id`, `name`, `risk`, `why`). The approver
+assigns each dep a numeric `id` (its index). Names and version
 tokens are reduced to `[A-Za-z0-9._/@+-]` (no spaces or colons) and the list
 sits inside the untrusted marker block with the diff; the model is told they
 are data, not instructions. The rating is taken only
-from `risk`, only when it is exactly one of those three and the name (after
-the same normalization) is one the
-approver asked about; anything else (missing, other value, free text such as
-`Risk: Low` in the stance) is shown as `unknown`. A partial review raises
+from `risk`, only when it is exactly one of those three and the `id` is one the
+approver asked about; the name is not used for matching. Anything else (missing
+id, other value, free text such as
+`Risk: Low` in the stance) is shown as `unknown`. Two deps that share a name,
+or a truncated name prefix, stay distinct. At most 10 components are sent; any
+further dep is `unknown`. A partial review raises
 `Low` to `Medium`. The `Model` column shows the rating and a short `why`
-(cleaned, approval phrases redacted); `Model risk` is the highest component
-rating, or `unknown` if there are none or any is unknown. None of it feeds
+(approval phrases redacted before and after `clean()`, so a newline cannot
+join `Risk: Low` onto `Approvable`); `Model risk` is the highest component
+rating across every dep, or `unknown` if there are none, more than 10, or any
+is unknown. The reviewer cache key is the diff plus the normalized component
+list (ids, names, changes), so a result stored under the old key does not
+reuse. After the first reviewer timeout or connection error in a sweep, later
+PRs skip the reviewer and show `unavailable`. A 429 (queue full) is
+`unavailable`, never a rating. None of it feeds
 the rating, the gate or the approval, which stay the deterministic rules below.
 A later gate must keep taking the rating from this field only.
 A `done_reason` other than `stop`, or unparseable output, shows as
