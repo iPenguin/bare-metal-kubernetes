@@ -377,9 +377,15 @@ findings, stance), `num_ctx` 12288, `num_predict` 768, temperature 0.1 and no
 `keep_alive` (the server keeps the model resident). The diff is cut to 22,000
 characters (about 7.3k tokens at the measured 3 characters per token): files
 that fit an equal share stay whole, larger files are cut at a line, files past
-40 are dropped, and the review gets an `info` finding saying it is partial.
-The timeout is 120s (`REVIEWER_TIMEOUT_SECONDS`); a 7.7k-token review took
-25s on the 3060. Ollama errors or unparseable output show as `review failed`.
+40 are dropped. A partial review is raised to at least `medium`, its stance is
+prefixed with `PARTIAL REVIEW:`, and the first finding lists omitted and
+truncated file names. If Ollama reports a prompt token count that leaves no
+room for the answer, or omits the count, the review is also marked partial;
+that overflow check is unproven until the canary. The timeout is 120s
+(`REVIEWER_TIMEOUT_SECONDS`); a 7.7k-token review took 25s on the 3060.
+A `done_reason` other than `stop`, or unparseable output, shows as
+`review failed`. A failed job for the same SHA can be retried after 10
+minutes (`REVIEWER_FAILED_RETRY_SECONDS`).
 The result then goes through the same schema check and approver sanitizing
 as before. The rest of this section describes the Cursor backend
 (`REVIEWER_BACKEND=cursor`, kept for rollback until the Cursor key, egress and
