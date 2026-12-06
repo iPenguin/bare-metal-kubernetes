@@ -359,24 +359,25 @@ alone. The comment states that it is the current review and that older
 `svc_grokbot` review comments are superseded; those older comments are not
 deleted. Quoted text can't @mention or link. The comment starts with
 `### Risk: Low|Medium|High` (the highest component rating), then one line
-`Signed · pr-checks · Approvable` (`yes` or `no: <reasons>`), then a table of
-components with the change, each one's risk and why. It also lists commit
-authors and a **Security review** section reserved for Phase 2
-(`not run (low)`, `not run (off)`, `pending`, `unavailable`,
-`review failed`, or the sanitized severity and findings).
+`Signed · pr-checks · Approvable` (`yes` or `no: <reasons>`), a `Model risk`
+line, then a table of components with the change, the deterministic risk, the
+model's risk and why. It also lists commit authors and an advisory **Security
+review** section (`not run (off)`, `pending`, `unavailable`, `review failed`,
+or the sanitized severity and findings).
 The CronJob processes Renovate PRs first. Approval is skipped (the comment
 is still posted) when fewer than 30 seconds remain in the job budget
 (`APPROVE_BUDGET_SECONDS`, default 150, 30s less than
 `activeDeadlineSeconds` 180). A failure on one PR is logged and the sweep
 continues.
 
-Medium and high PRs are sent to the reviewer Deployment in the same
-namespace (`POST /review`, later `GET /result`). The reviewer sends one
+Every PR is sent to the reviewer Deployment in the same
+namespace (`POST /review`, later `GET /result`) with its component names. The
+reviewer sends one
 `POST /api/chat` to Ollama in the `ai`
-namespace (`OLLAMA_MODEL`, `qwen2.5-coder:14b`) with a security-only rubric,
-the path list, the rating and the diff. It has no tools, no Gitea token and no
+namespace (`OLLAMA_MODEL`, `qwen2.5-coder:14b`) with a security rubric and a
+component rubric, the path list, the rating, the components and the diff. It has no tools, no Gitea token and no
 API key. The request is `stream: false` with a JSON-schema `format` (severity,
-findings, stance), `num_ctx` 12288, `num_predict` 768, temperature 0.1 and no
+findings, stance, components), `num_ctx` 12288, `num_predict` 1280, temperature 0.1 and no
 `keep_alive` (the server keeps the model resident). The diff is cut to 22,000
 characters (about 7.3k tokens at the measured 3 characters per token): files
 that fit an equal share stay whole, larger files are cut at a line, files past
@@ -386,6 +387,30 @@ truncated file names. If Ollama reports a prompt token count that leaves no
 room for the answer, or omits the count, the review is also marked partial;
 that overflow check is unproven until the canary. The timeout is 120s
 (`REVIEWER_TIMEOUT_SECONDS`); a 7.7k-token review took 25s on the 3060.
+**Model ratings (shadow week, display only).** The same call rates each
+component (up to 10, named by the approver) `Low`, `Medium` or `High` in the
+structured `components` array (`id`, `name`, `risk`, `why`). The approver
+assigns each dep a numeric `id` (its index). Names and version
+tokens are reduced to `[A-Za-z0-9._/@+-]` (no spaces or colons) and the list
+sits inside the untrusted marker block with the diff; the model is told they
+are data, not instructions. The rating is taken only
+from `risk`, only when it is exactly one of those three and the `id` is one the
+approver asked about; the name is not used for matching. Anything else (missing
+id, other value, free text such as
+`Risk: Low` in the stance) is shown as `unknown`. Two deps that share a name,
+or a truncated name prefix, stay distinct. At most 10 components are sent; any
+further dep is `unknown`. A partial review raises
+`Low` to `Medium`. The `Model` column shows the rating and a short `why`
+(approval phrases redacted before and after `clean()`, so a newline cannot
+join `Risk: Low` onto `Approvable`); `Model risk` is the highest component
+rating across every dep, or `unknown` if there are none, more than 10, or any
+is unknown. The reviewer cache key is the diff plus the normalized component
+list (ids, names, changes), so a result stored under the old key does not
+reuse. After the first reviewer timeout or connection error in a sweep, later
+PRs skip the reviewer and show `unavailable`. A 429 (queue full) is
+`unavailable`, never a rating. None of it feeds
+the rating, the gate or the approval, which stay the deterministic rules below.
+A later gate must keep taking the rating from this field only.
 A `done_reason` other than `stop`, or unparseable output, shows as
 `review failed`. A failed job for the same SHA can be retried after 10
 minutes (`REVIEWER_FAILED_RETRY_SECONDS`).
@@ -478,8 +503,8 @@ To stop model calls, set `REVIEWER_MODE=off` or `replicas: 0`. To roll
 this back, revert the git commit.
 
 Ollama must be running (`kubectl -n ai get deploy ai-applications-ollama`).
-On a medium or high PR, the reviewer log shows `ollama prompt_tokens=...`
-and the sticky comment has a Security review section. A `review failed`
+On any PR, the reviewer log shows `ollama prompt_tokens=...`
+and the sticky comment has a Security review section and a Model column. A `review failed`
 with `ollama HTTP 403` means the `ollama` CiliumNetworkPolicy in `ai` is
 blocking the call. After this change is applied, delete the leftover
 OpenBao path `kv/apps/renovate-approver/cursor-api-key` (and revoke the

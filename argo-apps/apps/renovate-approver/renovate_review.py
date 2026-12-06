@@ -42,6 +42,10 @@ REVIEW_MODE (CronJob env) is the kill switch:
 REVIEW_MODE=off still stops it. `--dry-run` prints the would-be comments
 (and approvals, with `--mode approve`) and posts nothing.
 
+The local model also rates each component Low, Medium or High. That is shown
+in the comment (a Model column) and gates nothing: only the deterministic
+rating above decides approval.
+
 Stdlib only.
 """
 from __future__ import annotations
@@ -165,6 +169,9 @@ KNOWN_TARGETS = ("argo-apps/", VERSIONS_FILE, "requirements.txt", "requirements.
 
 UPDATE_LEVEL = {"major": HIGH, "minor": MEDIUM, "patch": LOW, "digest": LOW, "pindigest": LOW}
 UNSAFE = re.compile(r"[^A-Za-z0-9 ()_./:+=@~-]")
+# Names and versions sent to the model: no spaces or colons, so they cannot
+# read as instructions. Keep this identical to the reviewer copy.
+COMPONENT_TOKEN = re.compile(r"[^A-Za-z0-9._/@+-]")
 # Word joiner: invisible, but breaks Gitea's @mention, URL and email linking.
 WJ = "\u2060"
 LINKY = re.compile(r"(@|://|(?i:www)\.)")
@@ -174,6 +181,11 @@ SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 def clean(text: str, limit: int = 80) -> str:
     """PR-supplied text reduced to inert characters for logs and comments."""
     return UNSAFE.sub("", str(text))[:limit]
+
+
+def component_token(text: str, limit: int = 60) -> str:
+    """A name or version token safe to place in the model prompt."""
+    return COMPONENT_TOKEN.sub("", str(text))[:limit]
 
 
 def inert(text: str) -> str:
@@ -734,12 +746,39 @@ def reviewer_url() -> str:
     return (os.environ.get("REVIEWER_URL") or "").strip().rstrip("/")
 
 
-def review_diff_hash(diff: str) -> str:
-    return hashlib.sha256(diff.encode("utf-8", "replace")).hexdigest()[:32]
+def review_diff_hash(diff: str, components: list[dict] | None = None) -> str:
+    """Cache key for a reviewer result: the diff plus the normalized component list.
+
+    Keep this identical to renovate_reviewer.diff_hash.
+    """
+    body = {
+        "diff": diff,
+        "components": [
+            {"change": c.get("change", ""), "id": c.get("id"), "name": c.get("name", "")}
+            for c in (components or [])
+        ],
+    }
+    return hashlib.sha256(
+        json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8", "replace")
+    ).hexdigest()[:32]
 
 
 class ReviewerDown(Exception):
     """Reviewer is unset, off-line, or returned a transport error."""
+
+
+# Set after the first ReviewerDown in a sweep; reset at the start of main().
+_reviewer_down = False
+
+
+def reset_reviewer_down() -> None:
+    global _reviewer_down
+    _reviewer_down = False
+
+
+def mark_reviewer_down() -> None:
+    global _reviewer_down
+    _reviewer_down = True
 
 
 def _reviewer_http(method: str, url: str, payload: dict | None = None, timeout: int = 3) -> tuple[int, dict]:
@@ -841,6 +880,15 @@ def redact_approval_phrases(text: str) -> str:
     return APPROVAL_PHRASE.sub("[redacted]", text)
 
 
+def scrub_model_text(text: str, limit: int) -> str:
+    """Redact approval phrases before and after clean(), so a newline between
+    `Risk: Low` and `Approvable` cannot hide them by joining the words.
+    """
+    redacted = redact_approval_phrases(str(text or ""))
+    cleaned = clean(CONTROL.sub("", redacted), limit)
+    return redact_approval_phrases(cleaned)
+
+
 def _security_fields(result: dict) -> list[str]:
     fields = [str(result.get("severity") or ""), str(result.get("stance") or "")]
     for item in result.get("findings") or []:
@@ -884,13 +932,13 @@ def sanitize_security(result: dict) -> dict | None:
             "file": clean(item.get("file") or "", 120),
             "line": line if 0 <= line <= 1_000_000 else 0,
             "severity": item_sev,
-            "message": inert(clean(CONTROL.sub("", redact_approval_phrases(str(item.get("message") or ""))), 160)),
+            "message": inert(scrub_model_text(item.get("message") or "", 160)),
         })
         if ("info", "low", "medium", "high", "critical").index(item_sev) > (
             "info", "low", "medium", "high", "critical"
         ).index(headline):
             headline = item_sev
-    stance = inert(clean(CONTROL.sub("", redact_approval_phrases(str(result.get("stance") or ""))), 160))
+    stance = inert(scrub_model_text(result.get("stance") or "", 160))
     cleaned = {"severity": headline, "stance": stance, "findings": findings}
     if result_looks_like_secret(cleaned):
         return None
@@ -929,30 +977,38 @@ def format_security(result: dict) -> str:
     return text if len(text) <= 1500 else header[:1500]
 
 
-def fetch_security_review(level: int, number: int, sha: str, diff: str, files: list[str],
-                          reasons: list[str]) -> str:
-    """Ask the reviewer for a result, or return a status line. Never raises into approval."""
-    if level == LOW:
-        return "not run (low)"
+def fetch_security_review(number: int, sha: str, diff: str, files: list[str], level: int,
+                          reasons: list[str], components: list[dict]) -> tuple[str, dict[str, tuple[str, str]]]:
+    """Ask the reviewer for a result: (security text or status line, model ratings).
+
+    Ratings are empty unless the result is ok. Never raises into approval.
+    """
     if reviewer_mode() == "off":
-        return "not run (off)"
+        return "not run (off)", {}
+    if _reviewer_down:
+        return "unavailable", {}
     url = reviewer_url()
     if not url:
-        return "unavailable"
-    dh = review_diff_hash(diff)
+        return "unavailable", {}
+    dh = review_diff_hash(diff, components)
     try:
         code, body = _reviewer_http("GET", f"{url}/result?sha={sha}&diff_hash={dh}")
     except ReviewerDown:
-        return "unavailable"
+        mark_reviewer_down()
+        return "unavailable", {}
     if code == 200 and body.get("status") == "ok":
         cleaned = sanitize_security(body)
-        return format_security(cleaned) if cleaned else "review failed"
+        if not cleaned:
+            return "review failed", {}
+        return format_security(cleaned), model_ratings(body, components)
     if code == 200 and body.get("status") == "pending":
-        return "pending"
+        return "pending", {}
     if code == 200 and body.get("status") == "failed":
-        return "review failed"
+        return "review failed", {}
+    if code == 429 or body.get("status") == "busy":
+        return "unavailable", {}
     if code not in (404, 200):
-        return "unavailable"
+        return "unavailable", {}
     payload = {
         "number": number,
         "sha": sha,
@@ -960,17 +1016,21 @@ def fetch_security_review(level: int, number: int, sha: str, diff: str, files: l
         "files": files[:200],
         "rating": LEVELS[level],
         "reasons": reasons[:30],
+        "components": components,
         "diff_hash": dh,
     }
     try:
         post_code, post = _reviewer_http("POST", f"{url}/review", payload)
     except ReviewerDown:
-        return "unavailable"
+        mark_reviewer_down()
+        return "unavailable", {}
     if post_code in (202, 200) or post.get("status") in ("pending", "ok"):
-        return "pending"
+        return "pending", {}
+    if post_code == 429 or post.get("status") == "busy":
+        return "unavailable", {}
     if post_code >= 500 or post.get("status") in ("no_key", "off"):
-        return "unavailable"
-    return "review failed"
+        return "unavailable", {}
+    return "review failed", {}
 
 
 def security_review_line(level: int, review: str | None = None) -> str:
@@ -980,6 +1040,63 @@ def security_review_line(level: int, review: str | None = None) -> str:
 
 
 APPROVAL_BODY = "Risk: Low; approved by the review script"
+RISKS = ("Low", "Medium", "High")
+MAX_COMPONENTS = 10
+
+
+def component_request(rating: Rating) -> list[dict]:
+    """Components sent to the reviewer: id, tokenized name and change, capped.
+
+    The id is the index in rating.deps so two deps that share a name or a
+    truncated prefix stay distinct. Only the first MAX_COMPONENTS are sent;
+    the rest stay unknown.
+    """
+    out: list[dict] = []
+    for i, (dep, _, _) in enumerate(rating.deps):
+        if len(out) >= MAX_COMPONENTS:
+            break
+        parts = [component_token(dep.old, 40), component_token(dep.new, 40),
+                 component_token(dep.update, 20)]
+        out.append({
+            "id": i,
+            "name": component_token(dep.name, 60),
+            "change": "/".join(p for p in parts if p)[:100],
+        })
+    return out
+
+
+def model_ratings(result: dict, components: list[dict]) -> dict[int, tuple[str, str]]:
+    """id -> (Low|Medium|High|unknown, why), for shadow display only.
+
+    The rating comes only from the structured `risk` field of an item whose
+    `id` is one we asked about, and only if risk is exactly Low, Medium or
+    High. The name is ignored for matching. Missing or invalid is "unknown".
+    Two entries for one id keep the higher. The why text is scrubbed.
+    """
+    wanted = {c["id"] for c in components}
+    found: dict[int, tuple[str, str]] = {}
+    items = result.get("components")
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        cid, risk = item.get("id"), item.get("risk")
+        if not isinstance(cid, int) or cid not in wanted or not isinstance(risk, str) or risk not in RISKS:
+            continue
+        why = scrub_model_text(item.get("why") or "", 80)
+        why = "" if looks_like_secret(why) else inert(why)
+        if cid not in found or RISKS.index(risk) > RISKS.index(found[cid][0]):
+            found[cid] = (risk, why)
+    return {c["id"]: found.get(c["id"], ("unknown", "")) for c in components}
+
+
+def model_overall(ratings: dict[int, tuple[str, str]], dep_count: int) -> str:
+    """Highest component rating across every dep; unknown if any is missing or unknown."""
+    if dep_count < 1 or dep_count > MAX_COMPONENTS:
+        return "unknown"
+    values = [ratings.get(i, ("unknown", ""))[0] for i in range(dep_count)]
+    if "unknown" in values:
+        return "unknown"
+    return max(values, key=RISKS.index)
 
 
 def cell(text: str) -> str:
@@ -997,7 +1114,9 @@ def checks_summary(statuses: list[dict]) -> str:
 
 
 def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], commits: list[dict], run_id: str,
-           problems: list[str] | None = None, renovate: bool = True, security: str | None = None) -> str:
+           problems: list[str] | None = None, renovate: bool = True, security: str | None = None,
+           model: dict[str, tuple[str, str]] | None = None) -> str:
+    model = model or {}
     verified = [((c.get("commit") or {}).get("verification") or {}).get("verified") for c in commits]
     signed = "yes" if verified and all(verified) else "no"
     marker = f"{MARKER} sha={clean(sha, 64)} run={clean(run_id, 20)} -->"
@@ -1005,15 +1124,18 @@ def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], com
         f"### Risk: {LEVELS[rating.level].title()}",
         f"Signed: {signed} · pr-checks: {checks_summary(statuses)} · "
         f"Approvable: {approvable_line(problems or [], renovate, rating.level)}",
+        f"Model risk (shadow, not used for approval): {model_overall(model, len(rating.deps))}",
         "",
-        "| Component | Change | Risk | Why |",
-        "| --- | --- | --- | --- |",
+        "| Component | Change | Risk | Model | Why |",
+        "| --- | --- | --- | --- | --- |",
     ]
-    for dep, dep_level, why in rating.deps:
+    for i, (dep, dep_level, why) in enumerate(rating.deps):
         change = f"`{dep.old}` → `{dep.new}` ({dep.update})" if dep.old or dep.new else dep.update
-        lines.append(f"| `{cell(dep.name)}` | {cell(change)} | {LEVELS[dep_level].title()} | {cell(why)} |")
+        risk, note = model.get(i, ("unknown", ""))
+        shown = f"{risk}: {note}" if note else risk
+        lines.append(f"| `{cell(dep.name)}` | {cell(change)} | {LEVELS[dep_level].title()} | {cell(shown)} | {cell(why)} |")
     if not rating.deps:
-        lines.append("| none | no update table | | |" if not renovate else "| none | could not read the update table | | |")
+        lines.append("| none | no update table | | | |" if not renovate else "| none | could not read the update table | | | |")
     if rating.reasons:
         lines += ["", "**Other reasons**"] + [f"- {x}" for x in rating.reasons]
     lines += [
@@ -1179,8 +1301,9 @@ def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run:
     if pin_problems:
         rating.raise_to(MEDIUM, "could not load versions.yaml at the merge base")
     # Reviewer output is untrusted and is never passed to maybe_approve.
-    security = fetch_security_review(rating.level, n, head_sha, diff, files, rating.reasons)
-    body = render(head_sha, rating, files, statuses, commits, run_id, problems, renovate, security)
+    security, model = fetch_security_review(
+        n, head_sha, diff, files, rating.level, rating.reasons, component_request(rating))
+    body = render(head_sha, rating, files, statuses, commits, run_id, problems, renovate, security, model)
     print(f"#{n} {LEVELS[rating.level].upper()} gate: {'pass' if not problems else 'blocked: ' + '; '.join(problems)}")
     if mode == "approve":
         check_approver(api, pr, commits)
@@ -1366,6 +1489,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     deadline = time.monotonic() + budget_seconds()
     rc = 0
+    reset_reviewer_down()
     for pr in order_prs(prs):
         number = clean(str((pr or {}).get("number") or "?"), 20)
         try:
