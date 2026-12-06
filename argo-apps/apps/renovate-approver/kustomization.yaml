@@ -5,7 +5,6 @@ namespace: renovate-approver
 resources:
   - serviceaccount.yaml
   - external-secret.yaml
-  - external-secret-cursor.yaml
   - configmap-reviewer.yaml
   - network-policy.yaml
   - cronjob.yaml

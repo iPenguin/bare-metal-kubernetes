@@ -39,15 +39,9 @@ spec:
             - port: "8080"
               protocol: TCP
 ---
-# Reviewer: ingress only from approver pods. Egress is DNS, the Ollama pod
-# (ai namespace; its own policy limits this caller to POST /api/chat and
-# /api/generate), and Cursor hosts for the CLI backend. Official CLI docs
-# allowlist *.cursor.sh and *.cursorapi.com.
-# agent --help on 2026.11.22-e9042b2 defaults --endpoint to
-# https://api2.cursor.sh (covered by *.cursor.sh). Other concrete
-# FQDNs for a plain `agent -p` run are unverified. downloads.cursor.com
-# is included in case the CLI checks for updates. Tighten after the
-# first observed run.
+# Reviewer: ingress only from approver pods. Egress is DNS and the Ollama
+# pod (ai namespace; its own policy limits this caller to POST /api/chat
+# and /api/generate).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -88,12 +82,4 @@ spec:
       toPorts:
         - ports:
             - port: "11434"
-              protocol: TCP
-    - toFQDNs:
-        - matchPattern: "*.cursor.sh"
-        - matchPattern: "*.cursorapi.com"
-        - matchName: downloads.cursor.com
-      toPorts:
-        - ports:
-            - port: "443"
               protocol: TCP
