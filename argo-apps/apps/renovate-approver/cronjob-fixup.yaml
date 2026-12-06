@@ -1,7 +1,6 @@
 ---
 # Fix-up for medium and high Renovate PRs whose pr-checks failed (see
-# docs/apps.md, Renovate fix-up). Shipped suspended. Unsuspend only after
-# svc_fixup, its Fixup team and the OpenBao token are in place.
+# docs/apps.md, Renovate fix-up).
 # Kill switch: suspend: true in git, or FIXUP_MODE=off.
 apiVersion: batch/v1
 kind: CronJob
@@ -11,7 +10,7 @@ metadata:
     app.kubernetes.io/name: renovate-fixup
 spec:
   schedule: "7-59/15 * * * *"
-  suspend: true
+  suspend: false
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 1
   failedJobsHistoryLimit: 3
