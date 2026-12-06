@@ -175,11 +175,12 @@ directory is a kustomization holding the CiliumNetworkPolicy) at
 the `user-data` PVC. Edit the dashboard in the UI. The `configmap.dashy-conf`
 block in `values.yaml` is only a first-start seed (`persistence.conf` mounted
 at `/seed/conf.yml`); an initContainer copies it to the PVC when that file is
-missing and never overwrites an existing file. Argo does not own the live
-config. To reset to the git seed, delete `/app/user-data/conf.yml` and restart
-the pod (`kubectl -n dashy rollout restart deploy/dashy`). Dashy keeps
-backups in `/app/user-data/config-backups`. Public repo: no credentials or
-unlisted URLs in the seed.
+missing, empty, or not writable, and never overwrites a non-empty writable
+file, so UI edits survive restarts. Argo does not own the live config. To
+reset to the git seed, delete `/app/user-data/conf.yml` and restart the pod
+(`kubectl -n dashy rollout restart deploy/dashy`). Dashy keeps backups in
+`/app/user-data/config-backups`. Public repo: no credentials or unlisted URLs
+in the seed.
 
 The image is pinned `4.10.4@sha256:...` in `values.yaml` (Renovate
 helm-values bumps the tag and digest). The container runs as uid 1000

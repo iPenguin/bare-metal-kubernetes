@@ -68,8 +68,9 @@ persistence:
 
   # Chart-managed dashy-conf ConfigMap (configmap: below; the chart only
   # mounts ConfigMaps it renders itself). Seed only: the initContainer
-  # copies this to the PVC when conf.yml is missing. Not mounted on the
-  # main container, so UI saves can write the live file.
+  # copies this to the PVC when conf.yml is missing, empty, or not
+  # writable. A non-empty writable file is left alone. Not mounted on
+  # the main container, so UI saves can write the live file.
   conf:
     enabled: true
     type: configmap
@@ -111,8 +112,10 @@ workload:
   main:
     podSpec:
       automountServiceAccountToken: false
-      # Reuses the Dashy image (has /bin/sh). Copies the seed only when
-      # /app/user-data/conf.yml is absent; never overwrites an existing file.
+      # Reuses the Dashy image (has /bin/sh). Copies the seed when
+      # /app/user-data/conf.yml is missing, empty, or not writable by
+      # uid 1000 (kubelet leftover mount point). Never touches a
+      # non-empty writable file, so UI edits survive restarts.
       # Inherits securityContext.container (uid 1000, read-only root, drop ALL).
       initContainers:
         seed-conf:
@@ -122,7 +125,7 @@ workload:
           command:
             - /bin/sh
             - -c
-            - "[ -f /app/user-data/conf.yml ] || cp /seed/conf.yml /app/user-data/conf.yml"
+            - "set -e; if [ ! -f /app/user-data/conf.yml ] || [ ! -s /app/user-data/conf.yml ] || [ ! -w /app/user-data/conf.yml ]; then rm -f /app/user-data/conf.yml; cp /seed/conf.yml /app/user-data/conf.yml; fi"
           resources:
             requests:
               cpu: 10m
