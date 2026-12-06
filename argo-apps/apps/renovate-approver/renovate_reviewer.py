@@ -56,7 +56,17 @@ FAILED_RETRY_AFTER = int(os.environ.get("REVIEWER_FAILED_RETRY_SECONDS", "600") 
 PARTIAL_MIN = "medium"
 PARTIAL_PREFIX = "PARTIAL REVIEW: "
 GIT_PATH_RE = re.compile(r"^diff --git a/(.+?) b/", re.M)
-DIFF_MARKER_RE = re.compile(r"={3,}DIFF-(?:BEGIN|END)(?:-[0-9a-fA-F]+)?={3,}")
+DIFF_MARKER_RE = re.compile(
+    r"={3,}DIFF-(?:BEGIN|END)(?:-[0-9a-fA-F]+)?={3,}", re.I,
+)
+# Filename cleaner for the partial-review finding: no colon or //, so a
+# URL-shaped name cannot survive, then approval-like phrases are redacted
+# even when concatenated (approvedLGTM.md).
+PARTIAL_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9 ()_./+=@~-]")
+APPROVAL_PHRASE = re.compile(
+    r"(?i)(approvable|approves|approval|safe[- ]to[- ]merge|ok[- ]to[- ]merge|"
+    r"approved|approve|lgtm|no[- ]issues)"
+)
 # Default slug is the product name from cursor.com/docs/account/pricing.
 # The exact CLI id is unverified until `agent models` is run with the key.
 DEFAULT_MODEL = "grok-4.5"
@@ -602,8 +612,20 @@ def fit_diff(diff: str, budget: int = MAX_PROMPT_DIFF) -> tuple[str, dict | None
     return "".join(out), {"omitted": omitted, "truncated": truncated}
 
 
+def redact_approval_phrases(text: str) -> str:
+    return APPROVAL_PHRASE.sub("[redacted]", text)
+
+
+def clean_partial_name(text: str, limit: int = 60) -> str:
+    raw = str(text).replace(":", "")
+    while "//" in raw:
+        raw = raw.replace("//", "/")
+    cleaned = PARTIAL_NAME_UNSAFE.sub("", raw)[:limit]
+    return redact_approval_phrases(cleaned)
+
+
 def format_partial_names(names: list[str], budget: int) -> str:
-    cleaned = [clean(n, 60) for n in names if clean(n, 60)]
+    cleaned = [n for n in (clean_partial_name(n, 60) for n in names) if n]
     shown: list[str] = []
     for i, name in enumerate(cleaned):
         rest = len(cleaned) - i - 1
@@ -613,8 +635,9 @@ def format_partial_names(names: list[str], budget: int) -> str:
             shown.append(name)
             continue
         extra = len(cleaned) - len(shown)
-        return ", ".join(shown) + (f" +{extra} more" if extra and shown else ", ".join(cleaned[:1]))
-    return ", ".join(shown)
+        out = ", ".join(shown) + (f" +{extra} more" if extra and shown else ", ".join(cleaned[:1]))
+        return redact_approval_phrases(out)
+    return redact_approval_phrases(", ".join(shown))
 
 
 def partial_message(info: dict) -> str:
