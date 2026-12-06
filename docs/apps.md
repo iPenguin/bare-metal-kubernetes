@@ -357,9 +357,11 @@ comment (`<!-- grokbot-review sha=... -->`) even when the approve gate fails
 (red CI, bot-touched, or not a Renovate PR). Unchanged comments are left
 alone. The comment states that it is the current review and that older
 `svc_grokbot` review comments are superseded; those older comments are not
-deleted. Quoted text can't @mention or link. The comment shows the
-deterministic rating, CI statuses, commit authors, `Approvable: yes` or
-`no: <reasons>`, and a **Security review** section reserved for Phase 2
+deleted. Quoted text can't @mention or link. The comment starts with
+`### Risk: Low|Medium|High` (the highest component rating), then one line
+`Signed · pr-checks · Approvable` (`yes` or `no: <reasons>`), then a table of
+components with the change, each one's risk and why. It also lists commit
+authors and a **Security review** section reserved for Phase 2
 (`not run (low)`, `not run (off)`, `pending`, `unavailable`,
 `review failed`, or the sanitized severity and findings).
 The CronJob processes Renovate PRs first. Approval is skipped (the comment
@@ -400,9 +402,10 @@ digest and SHA tokens are replaced with `<digest>` before that token
 check. Joined field
 groups are checked for those prefixes only, so a prefix spread across
 findings is still caught. Approval-like phrases
-including approve, approval, approves, LGTM, safe/OK to merge, and
-"no issues" are redacted. Findings are fenced after they are capped, so
-the closing fence always survives the 1500-character comment budget.
+including approve, approval, approves, LGTM, safe/OK to merge,
+"no issues", and `Risk: Low|Medium|High` are redacted. Findings are
+fenced after they are capped, so the closing fence always survives
+the 1500-character comment budget.
 Reviewer output is also passed through `clean()` and `inert()` and is
 never used for approval. If the reviewer is down the comment says
 `unavailable` and the rating and approvals are unchanged. The job store
@@ -451,7 +454,8 @@ issues, which is enough to comment on any PR in this repo.
 - Approve: only when the rating is low, the gate passed, and the token user
   is `svc_approver` and is not the PR author or a commit author or
   committer. It posts or updates the sticky comment first, then an APPROVED
-  review pinned to the current head SHA. It re-reads the head before and
+  review pinned to the current head SHA, with the fixed body
+  `Risk: Low; approved by the review script`. It re-reads the head before and
   after the review; if the head moved or the review is stale it tries to
   dismiss the review and exits non-zero. A read-only `svc_approver` token
   gets 403 on dismiss, so `ignore_stale_approvals` on master is the guard.
