@@ -54,62 +54,9 @@
     {
       "description": "One PR per dependency type",
       "matchManagers": [
-        "pip_requirements"
-      ],
-      "groupName": "Python packages"
-    },
-    {
-      "description": "One PR per dependency type",
-      "matchManagers": [
-        "ansible-galaxy",
-        "ansible"
-      ],
-      "groupName": "Ansible collections and roles"
-    },
-    {
-      "description": "One PR per dependency type",
-      "matchManagers": [
-        "dockerfile"
-      ],
-      "groupName": "Container images"
-    },
-    {
-      "description": "One PR per dependency type",
-      "matchManagers": [
         "github-actions"
       ],
       "groupName": "CI actions"
-    },
-    {
-      "description": "One PR per dependency type",
-      "matchManagers": [
-        "argocd"
-      ],
-      "groupName": "Argo CD Helm charts"
-    },
-    {
-      "description": "One PR per dependency type",
-      "matchManagers": [
-        "kubernetes"
-      ],
-      "groupName": "Argo CD app images"
-    },
-    {
-      "description": "Pins in versions.yaml; the upgrade.yaml components keep their own PRs",
-      "matchManagers": [
-        "custom.regex"
-      ],
-      "matchDepNames": [
-        "!kubernetes/kubernetes",
-        "!cri-o/cri-o",
-        "!ceph/ceph",
-        "!rook-ceph",
-        "!cilium"
-      ],
-      "groupName": "Version pins",
-      "matchFileNames": [
-        "!.gitea/workflows/**"
-      ]
     },
     {
       "description": "Workflow tool pins stay in their own PR, separate from versions.yaml helm; sha256 is updated by hand",
@@ -117,15 +64,6 @@
         ".gitea/workflows/**"
       ],
       "groupName": "CI tool pins"
-    },
-    {
-      "description": "Gitea runner images go with the other Argo CD app images",
-      "matchFileNames": [
-        "argo-apps/apps/gitea/actions-values.yaml",
-        "argo-apps/apps/gitea/actions-build-values.yaml",
-        "argo-apps/apps/gitea/actions-docker-values.yaml"
-      ],
-      "groupName": "Argo CD app images"
     },
     {
       "description": "Gitea server bumps run DB migrations; keep them in their own PR",

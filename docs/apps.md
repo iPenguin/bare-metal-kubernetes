@@ -336,11 +336,12 @@ and major bumps of Kubernetes, CRI-O, Ceph, Rook and Cilium wait for
 approval on the Dependency Dashboard issue, because they go through
 `upgrade.yaml`.
 
-Updates are grouped into one PR per type: Python packages, Ansible
-collections and roles, container images, CI actions, Argo CD charts, Argo CD
-app images, and `versions.yaml` pins. Those five upgrade.yaml components and
-the Gitea server image keep their own PRs. Major bumps still get a separate
-PR per group.
+Each package gets its own PR, including patches and digests. CI actions, CI
+tool pins, and pre-commit hooks stay grouped. The Gitea server image stays
+ungrouped so a server bump (it runs DB migrations) never shares a PR. Majors
+are already a separate PR from minors (Renovate default). `separateMinorPatch`
+is left off: if both a patch and a minor are available for the same package,
+Renovate opens one PR for the minor, not two.
 
 Renovate PRs open on the Gitea copy of this repo. Merge there, then pull and
 push to GitHub.
