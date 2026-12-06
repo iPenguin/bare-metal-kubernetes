@@ -488,8 +488,8 @@ no `github.ref == master` job guard); tightening that is a separate stream.
 
 ### Renovate fix-up
 
-CronJob `renovate-fixup` (same namespace, every 15 minutes at :07, shipped
-`suspend: true`) runs `scripts/renovate_fixup.py` in the approver's
+CronJob `renovate-fixup` (same namespace, every 15 minutes at :07,
+`suspend: false`) runs `scripts/renovate_fixup.py` in the approver's
 digest-pinned `python` image. It imports the approver's rubric and Gitea
 client and the reviewer's Ollama client from their ConfigMaps (projected
 volume), and holds only `svc_fixup`'s token from OpenBao
@@ -576,8 +576,6 @@ volume), and holds only `svc_fixup`'s token from OpenBao
   commits and `pr-checks`. If the pod or token is suspect: revoke the
   `svc_fixup` token in Gitea, replace it in OpenBao, delete stray
   `renovate-fixup/*` branches and close their PRs.
-- Unsuspend: only after the account and token above exist and
-  HomelabSecBot has cleared the patch checks.
 - Local dry run (prints the patch, writes nothing; needs Ollama on
   `OLLAMA_URL`, for example a port-forward):
   `OLLAMA_URL=http://127.0.0.1:11434 python3 scripts/renovate_fixup.py --dry-run --pr <n> --token-file <read-only token file>`.
