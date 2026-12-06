@@ -10,6 +10,9 @@ resources:
   - cronjob.yaml
   - deployment.yaml
   - service.yaml
+  - external-secret-fixup.yaml
+  - network-policy-fixup.yaml
+  - cronjob-fixup.yaml
 configMapGenerator:
   - name: renovate-review-script
     files:
@@ -17,3 +20,6 @@ configMapGenerator:
   - name: renovate-reviewer-script
     files:
       - renovate_reviewer.py
+  - name: renovate-fixup-script
+    files:
+      - renovate_fixup.py

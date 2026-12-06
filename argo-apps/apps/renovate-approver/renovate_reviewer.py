@@ -393,14 +393,18 @@ def ollama_messages(req: dict, diff_text: str) -> list[dict]:
     return [{"role": "system", "content": OLLAMA_SYSTEM}, {"role": "user", "content": user}]
 
 
-def ollama_chat(messages: list[dict], model: str, timeout: int) -> dict:
-    """POST /api/chat. No keep_alive: the server keeps the model resident."""
+def ollama_chat(messages: list[dict], model: str, timeout: int,
+                fmt: dict | None = None, num_predict: int = NUM_PREDICT) -> dict:
+    """POST /api/chat. No keep_alive: the server keeps the model resident.
+
+    fmt and num_predict default to the review; the fix-up job passes its own.
+    """
     body = json.dumps({
         "model": model,
         "messages": messages,
         "stream": False,
-        "format": REVIEW_SCHEMA,
-        "options": {"num_ctx": NUM_CTX, "num_predict": NUM_PREDICT, "temperature": 0.1},
+        "format": fmt or REVIEW_SCHEMA,
+        "options": {"num_ctx": NUM_CTX, "num_predict": num_predict, "temperature": 0.1},
     }).encode("utf-8")
     request = urllib.request.Request(
         f"{OLLAMA_URL}/api/chat", data=body, method="POST",

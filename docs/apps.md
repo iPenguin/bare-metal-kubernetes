@@ -64,8 +64,8 @@
 - Bundled in the Open WebUI release (`ai-applications-ollama`, Service `:11434`,
   ClusterIP, IPv4 only). It serves `qwen2.5-coder:14b` for the PR reviewer and
   Open WebUI. No Ingress; the CiliumNetworkPolicy `ollama` allows 11434 from
-  Open WebUI in full, and from `renovate-reviewer` only as POST `/api/chat` and
-  `/api/generate` (Cilium L7).
+  Open WebUI in full, from `renovate-reviewer` only as POST `/api/chat` and
+  `/api/generate`, and from `renovate-fixup` only as POST `/api/chat` (Cilium L7).
 - One model resident (`OLLAMA_KEEP_ALIVE=-1`, one parallel request). Callers must
   not send their own `keep_alive`, or they unload it.
 - The model comes from `models.pull` at pod start (about 9 GB, a few minutes on
@@ -485,6 +485,102 @@ its tags; the image has the Cursor CLI baked in. Keep the Harbor robot
 account: `.gitea/workflows/ai-base.yaml` shares it.
 `.gitea/workflows/ai-base.yaml` still pushes a mutable `:latest` (and has
 no `github.ref == master` job guard); tightening that is a separate stream.
+
+### Renovate fix-up
+
+CronJob `renovate-fixup` (same namespace, every 15 minutes at :07, shipped
+`suspend: true`) runs `scripts/renovate_fixup.py` in the approver's
+digest-pinned `python` image. It imports the approver's rubric and Gitea
+client and the reviewer's Ollama client from their ConfigMaps (projected
+volume), and holds only `svc_fixup`'s token from OpenBao
+`kv/apps/renovate-approver/fixup-gitea-token`, key `token`, as
+`GITEA_TOKEN_FIXUP`.
+
+- Eligible: an open, non-draft `svc_renovate` PR from a `renovate/*` branch of
+  this repo into master, no `bot/skip` label, rated medium or high, every
+  commit authored and committed by `svc_renovate`, the newest pr-checks run
+  on the head SHA finished as a failure, no `renovate-fixup` commit status
+  on that SHA and no open fix-up PR for it. At most `FIXUP_MAX_PRS` (1) per run, one attempt per
+  head SHA: it posts `renovate-fixup` `pending` first, then `success` or
+  `warning` with the reason. The status is not a required check.
+- Model call: one `POST /api/chat` (`qwen2.5-coder:14b`, `num_ctx` 12288,
+  `num_predict` 1024, JSON-schema `format` with `diff` and `summary`, no
+  `keep_alive`, 300s timeout). Up to 5 touched files (12,000 characters
+  each, 14,000 total), the PR diff cut to 6,000 characters and the last 80
+  lines of up to 3 failed job logs (6,000 characters) go in as untrusted data
+  between per-request nonce markers. A `done_reason` other than `stop`, or a
+  prompt token count that leaves no room for the answer (or none), is no fix.
+- Patch checks, all fail closed: a unified diff of at most 8,000 characters
+  and `FIXUP_MAX_LINES` (40) changed lines, only file headers and hunks (no
+  create, delete, rename, mode or binary), only files the PR touches and that
+  were sent, and `git apply --check` passes in a scratch tree. Paths never
+  edited: everything the approver rates high (`.gitea/`, `scripts/`,
+  `renovate.json`, lint configs, bootstrap, appsets, the approver itself),
+  what its rubric rates medium by path (OpenBao, traefik, argo-cd, cert-manager,
+  keycloak, lldap, kube-vip and other critical-set names, secret/RBAC/role/
+  policy/ingress/serviceaccount/CRD/certificate file names, the Actions runner
+  values), `images/` and any Dockerfile or Containerfile,
+  any `**/tasks/*` (including `argo-apps/apps/ai/tasks/main.yaml`),
+  `roles/*/handlers/*`, `roles/*/templates/*`, root `*.yaml`/`*.yml` playbooks
+  (`run.yaml`, `upgrade.yaml` and the rest), and `requirements.yml`,
+  `requirements.txt` and `ansible.cfg` anywhere. Content
+  is checked on every line the patch adds or removes, read from the old and
+  new file texts, together with that line's YAML ancestor keys (an
+  indentation walk of the old or new file). A list item at the same column
+  as its parent key (as in the AI app `command:` / `env:` lists) stays under
+  that key. Unchanged lines whose ancestor stack or block key moved are
+  checked too: if either side is a command/image/env-like key, the patch is
+  rejected. Tab indentation in a touched file is rejected. Rejected: a change
+  under `command`, `args`, `extraArgs`, `shell`, `image`, `env`, `host`,
+  `tag`, or any other key in the keyword list; a change inside any `|` / `>`
+  block unless the key is clearly prose (`note` or `description`); a `<<:`
+  merge key; `{{` anywhere in an added or removed line; a `://` URL; a
+  secret-looking line; a version or digest; a dotted hostname (`foo.example`,
+  with or without a path); an RBAC, CRD or NetworkPolicy kind or key; and any
+  of these words in any case: image, repository, registry, chart, source,
+  digest, checksum, privileged, hostPath, hostNetwork, hostPID, capabilities,
+  securityContext, runAs, readOnlyRootFilesystem, allowPrivilegeEscalation,
+  command, args, shell, become, RUN, ENTRYPOINT, USER, base64, curl, wget,
+  `sh -c`, eval, bash, tls, insecure. The word `resource` is not treated as
+  `source`, but `resource: foo.example` is still rejected as a hostname. So
+  the fix is a plain key rename or a value edit such as a port or a
+  `resources.requests` amount, including inside a `note: |` or
+  `description: |` block; every line the update added is kept. Files with a
+  carriage return are never sent. The compare must list every commit
+  (`total_commits`).
+- Commit: creates branch `renovate-fixup/<pr>-<sha12>` at the checked head
+  SHA (`POST /branches` with `old_ref_name` set to that commit, so Renovate
+  pushing meanwhile cannot change it; an existing branch or a tip that is not
+  that SHA ends the attempt), commits the new file contents (blob SHAs pinned)
+  to it with the Gitea contents API, so Gitea signs it, and opens a PR from it
+  to master that supersedes the Renovate PR. The commit message is fixed;
+  the model's one-line summary appears only in the PR title and body, passed
+  through `inert` and with approval phrases redacted. The
+  Renovate branch is never touched (`renovate/**` is push-protected to the
+  Renovate team), so Renovate keeps managing its PR. An unverified signature
+  is reported as `warning`. The fix-up PR is not `svc_renovate`'s, so
+  `svc_approver` never approves it; an owner reviews and merges it. No new
+  attempt while a fix-up PR for that Renovate PR is open.
+- Kill switch: `suspend: true` in git, or `FIXUP_MODE=off` on the CronJob.
+- Account: Gitea bot user `svc_fixup`, alone in team Fixup with access only to
+  this repo: code write and pulls write; Actions read (the job reads pr-checks
+  runs and failed job logs, as the approver does); issues, wiki, packages,
+  releases and projects none. Not in Approvers, Owners or Renovate and on no
+  merge or push whitelist; token scope `write:repository` only.
+- Branch protection: do not add a rule for `renovate-fixup/**` that leaves
+  `svc_fixup` off its push whitelist. Gitea checks protection on every ref
+  creation (`POST /branches` and the contents API both push through the
+  pre-receive hook, and `CanUserPush` is false for everyone not whitelisted),
+  so the job would fail at the branch step. The fix-up branches stay
+  unprotected: reaching master still takes a PR, an owner's approval, signed
+  commits and `pr-checks`. If the pod or token is suspect: revoke the
+  `svc_fixup` token in Gitea, replace it in OpenBao, delete stray
+  `renovate-fixup/*` branches and close their PRs.
+- Unsuspend: only after the account and token above exist and
+  HomelabSecBot has cleared the patch checks.
+- Local dry run (prints the patch, writes nothing; needs Ollama on
+  `OLLAMA_URL`, for example a port-forward):
+  `OLLAMA_URL=http://127.0.0.1:11434 python3 scripts/renovate_fixup.py --dry-run --pr <n> --token-file <read-only token file>`.
 
 ## Test apps
 
