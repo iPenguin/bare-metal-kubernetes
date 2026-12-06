@@ -172,15 +172,17 @@ configs, recipes, and prompts do not belong in this repo.
 `argo-apps/apps/dashy` (TrueCharts chart, multi-source ApplicationSet; the app
 directory is a kustomization holding the CiliumNetworkPolicy) at
 `dashy.clt.milco.casa`. Dashy v3+ reads and writes `/app/user-data/conf.yml` on
-the `user-data` PVC. Edit the dashboard in the UI. The `configmap.dashy-conf`
-block in `values.yaml` is only a first-start seed (`persistence.conf` mounted
-at `/seed/conf.yml`); an initContainer copies it to the PVC when that file is
-missing, empty, or not writable, and never overwrites a non-empty writable
-file, so UI edits survive restarts. Argo does not own the live config. To
-reset to the git seed, delete `/app/user-data/conf.yml` and restart the pod
-(`kubectl -n dashy rollout restart deploy/dashy`). Dashy keeps backups in
-`/app/user-data/config-backups`. Public repo: no credentials or unlisted URLs
-in the seed.
+the `user-data` PVC (`dashy-user-data`, ceph-block). Edit the dashboard in the
+UI. That live file, plus in-place copies under `/app/user-data/config-backups`,
+is the only copy of the UI-edited config; it is not backed up anywhere else.
+The `configmap.dashy-conf` block in `values.yaml` is only a first-start seed
+(`persistence.conf` mounted at `/seed/conf.yml`); an initContainer copies it
+to the PVC when that file is missing, empty, or not writable, and never
+overwrites a non-empty writable file, so UI edits survive restarts. Argo does
+not own the live config. To reset to the git seed, delete
+`/app/user-data/conf.yml` and restart the pod
+(`kubectl -n dashy rollout restart deploy/dashy`). Public repo: no credentials
+or unlisted URLs in the seed.
 
 The image is pinned `4.10.4@sha256:...` in `values.yaml` (Renovate
 helm-values bumps the tag and digest). The container runs as uid 1000
@@ -191,7 +193,11 @@ cluster DNS only; when adding items with `statusCheck`, add the matching egress
 rule in the same change. `statusCheck` is off until auth sits in front of the
 dashboard. The Ingress is behind the `dashy-oauth2-proxy` forwardAuth
 Middleware (`middleware.yaml`, see oauth2-proxy below), so the dashboard needs a
-Keycloak login. `statusCheck` can be enabled once that is live.
+Keycloak login. Dashy's `/config-manager/save` has no server-side auth, and
+`appConfig.auth` is client-side only, so anyone oauth2-proxy admits (LLDAP
+group `app-oauth2-proxy-users`) can rewrite the live config. That group is the
+only write control; keep it to trusted users. `statusCheck` can be enabled
+once that is live.
 
 The Service is `PreferDualStack`. `HOST` is `::` so the Node server accepts
 IPv4 and IPv6; `0.0.0.0` is IPv4-only, and Traefik returns 502 when it hits
