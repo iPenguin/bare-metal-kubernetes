@@ -164,12 +164,6 @@ class Server(unittest.TestCase):
                 time.sleep(0.02)
         self.fail("result never became ok")
 
-    def test_post_works_without_a_cursor_key(self):
-        with mock.patch.object(rev, "mode", return_value="review"), \
-             mock.patch.object(rev, "run_review", return_value=OLLAMA_REVIEW):
-            code, body = self.call("POST", "/review", payload(), env={"CURSOR_API_KEY": ""})
-        self.assertEqual(code, 202)
-
     def test_failed_job_is_retried_after_backoff(self):
         dh = rev.diff_hash(DIFF)
         now = 1_000_000.0

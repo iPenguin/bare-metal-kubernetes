@@ -480,6 +480,9 @@ blocking the call. After this change is applied, delete the leftover
 OpenBao path `kv/apps/renovate-approver/cursor-api-key` (and revoke the
 Cursor API key). The Kubernetes Secret and ExternalSecret are removed
 from git; prune any leftover live objects if Argo does not.
+Delete Harbor repo `harbor.clt.milco.casa/homelab/renovate-reviewer` and
+its tags; the image has the Cursor CLI baked in. Keep the Harbor robot
+account: `.gitea/workflows/ai-base.yaml` shares it.
 `.gitea/workflows/ai-base.yaml` still pushes a mutable `:latest` (and has
 no `github.ref == master` job guard); tightening that is a separate stream.
 
