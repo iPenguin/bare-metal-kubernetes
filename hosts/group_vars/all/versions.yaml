@@ -27,7 +27,7 @@ kube_vip_version: v1.3.1@sha256:1962f9daf226503f7e6b107f595cb28b7917fd2d01139570
 kubernetes_version: 1.36.6
 
 # production branch; packaged as nvidia-driver-<branch>-open in ubuntu noble-updates
-nvidia_driver_branch: 595
+nvidia_driver_branch: 620
 # renovate: datasource=helm depName=nvidia-device-plugin registryUrl=https://nvidia.github.io/k8s-device-plugin
 nvidia_k8s_plugin_version: 0.20.2
 # must match the nfd subchart version in nvidia-device-plugin
