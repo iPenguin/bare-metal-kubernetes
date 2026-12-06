@@ -237,7 +237,9 @@ class Hostile(unittest.TestCase):
                      "argo-apps/apps/gitea/actions-values.yaml", ".gitea/workflows/pr-checks.yaml",
                      "scripts/renovate_fixup.py", "renovate.json", "argo-apps/bootstrap/x.yaml",
                      "argo-apps/apps/renovate-approver/cronjob.yaml",
-                     "roles/foo/tasks/main.yml", "roles/foo/handlers/restart.yml"):
+                     "roles/foo/tasks/main.yml", "roles/foo/handlers/restart.yml",
+                     "roles/foo/templates/unit.yaml", "run.yaml", "upgrade.yaml",
+                     "argo-apps/apps/ai/tasks/main.yaml", "playbooks/tasks/foo.yml"):
             with self.subTest(path):
                 self.assertTrue(fx.denied(path))
         for path in ("argo-apps/apps/demo/values.yaml", "argo-apps/apps/plex/values.yaml",
@@ -336,11 +338,87 @@ class Hostile(unittest.TestCase):
 
     def test_l5_role_tasks_and_handlers_denied(self):
         for path in ("roles/foo/tasks/main.yml", "roles/foo/handlers/restart.yml",
-                     "roles/nvidia/tasks/install.yml"):
+                     "roles/nvidia/tasks/install.yml", "roles/foo/templates/unit.yaml",
+                     "run.yaml", "upgrade.yaml", "kubernetes-upgrade.yaml",
+                     "argo-apps/apps/ai/tasks/main.yaml", "playbooks/tasks/foo.yml"):
             with self.subTest(path):
                 self.assertTrue(fx.denied(path))
                 self.rejected(path, "a: 1\n", "a: 2\n", "high-risk path")
-        self.assertFalse(fx.denied("roles/foo/defaults/main.yml"))
+        for path in ("roles/foo/defaults/main.yml", "argo-apps/apps/app/values.yaml"):
+            with self.subTest(path):
+                self.assertFalse(fx.denied(path))
+
+    def test_l5a_same_column_lists_keep_parent_key(self):
+        text = "command:\n- /bin/bash\n- /opt/ai-init/ai-toolkit.sh\n"
+        anns = fx.annotate_yaml(text)
+        self.assertIn("command", anns[1][1])
+        self.assertIn("command", anns[2][1])
+        env = "env:\n- name: HOME\n  value: /srv/ai\n"
+        anns = fx.annotate_yaml(env)
+        self.assertIn("env", anns[1][1])
+        self.assertIn("env", anns[2][1])
+
+    def test_l5a_ai_manifest_same_column_command_env_extraargs(self):
+        # Same indent as argo-apps/apps/ai/{ai-toolkit,comfy,easy,filebrowser,forge,sd-scripts,swarmui}.yaml
+        path = "argo-apps/apps/ai/ai-toolkit.yaml"
+        before = (
+            "      containers:\n"
+            "      - command:\n"
+            "        - /bin/bash\n"
+            "        - /opt/ai-init/ai-toolkit.sh\n"
+            "        env:\n"
+            "        - name: HOME\n"
+            "          value: /srv/ai\n"
+            "        - name: APP_DIR\n"
+            "          value: /srv/ai/ai-toolkit\n"
+            "        extraArgs:\n"
+            "        - --log-level=info\n"
+        )
+        self.rejected(path, before, before.replace("- /bin/bash", "- /bin/sh"), "command, image, env")
+        self.rejected(path, before, before.replace("value: /srv/ai\n", "value: /tmp\n"), "command, image, env")
+        self.rejected(
+            path, before,
+            before.replace("- --log-level=info\n", "- --log-level=info\n        - --skip-auth\n"),
+            "command, image, env",
+        )
+        # A sibling that is not under those keys can still change.
+        ok_before = before + "      replicas: 1\n"
+        ok_after = before + "      replicas: 2\n"
+        # replicas: 2 has no version token (no dotted number). Should pass.
+        new = fx.validate_patch(make_patch(path, ok_before, ok_after), {path: ok_before}, {})
+        self.assertIn("replicas: 2", new[path])
+
+    def test_l5a_tab_prefixed_items_are_rejected(self):
+        path = "argo-apps/apps/app/values.yaml"
+        self.rejected(path, "service:\n  oldPort: 80\n", "service:\n\tport: 80\n", "tab indentation")
+        # Unchanged tab indent elsewhere in a touched file is enough.
+        self.rejected(
+            path,
+            "service:\n\toldPort: 80\n  note: x\n",
+            "service:\n\toldPort: 80\n  note: y\n",
+            "tab indentation",
+        )
+
+    def test_l5a_equal_line_moved_under_extra(self):
+        path = "argo-apps/apps/app/values.yaml"
+        before = "args:\n  - --safe\n"
+        after = "extra:\n  - --safe\n"
+        problems = fx.patch_line_problems(before, after)
+        self.assertTrue(any("moves a line" in p for p in problems), problems)
+        problems = fx.patch_line_problems(after, before)
+        self.assertTrue(any("moves a line" in p for p in problems), problems)
+        self.rejected(path, before, after, "patch")
+        self.rejected(path, after, before, "patch")
+
+    def test_l5b_non_prose_block_scalar_is_rejected(self):
+        path = "argo-apps/apps/app/values.yaml"
+        self.rejected(path, "data: |\n  hello\n", "data: |\n  world\n", "block scalar")
+        # description stays allowed, like note.
+        new = fx.validate_patch(
+            make_patch(path, "description: |\n  old text\n", "description: |\n  new text\n"),
+            {path: "description: |\n  old text\n"}, {},
+        )
+        self.assertIn("new text", new[path])
 
     def test_benign_values_and_note_block_still_pass(self):
         path = "argo-apps/apps/app/values.yaml"

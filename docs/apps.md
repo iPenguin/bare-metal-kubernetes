@@ -573,28 +573,34 @@ volume), and holds only `svc_fixup`'s token from OpenBao
   keycloak, lldap, kube-vip and other critical-set names, secret/RBAC/role/
   policy/ingress/serviceaccount/CRD/certificate file names, the Actions runner
   values), `images/` and any Dockerfile or Containerfile,
-  `roles/*/tasks/*` and `roles/*/handlers/*`, and `requirements.yml`,
+  any `**/tasks/*` (including `argo-apps/apps/ai/tasks/main.yaml`),
+  `roles/*/handlers/*`, `roles/*/templates/*`, root `*.yaml`/`*.yml` playbooks
+  (`run.yaml`, `upgrade.yaml` and the rest), and `requirements.yml`,
   `requirements.txt` and `ansible.cfg` anywhere. Content
   is checked on every line the patch adds or removes, read from the old and
   new file texts, together with that line's YAML ancestor keys (an
-  indentation walk of the old or new file). Rejected: a change under
-  `command`, `args`, `extraArgs`, `shell`, `image`, `env`, `host`, `tag`, or
-  any other key in the keyword list; a change inside a `|` / `>` block whose
-  key is one of those or is script/run-ish; a `<<:` merge key; `{{` anywhere
-  in an added or removed line; a `://` URL; a secret-looking line; a version
-  or digest; a dotted hostname (`foo.example`, with or without a path); an
-  RBAC, CRD or NetworkPolicy kind or key; and any of these words in any case:
-  image, repository, registry, chart, source, digest, checksum, privileged,
-  hostPath, hostNetwork, hostPID, capabilities, securityContext, runAs,
-  readOnlyRootFilesystem, allowPrivilegeEscalation, command, args, shell,
-  become, RUN, ENTRYPOINT, USER, base64, curl, wget, `sh -c`, eval, bash,
-  tls, insecure. The word `resource` is not treated as `source`, but
-  `resource: foo.example` is still rejected as a hostname. So the fix is a
-  plain key rename or a value edit such as a port or a `resources.requests`
-  amount, including inside a non-script `|` note; every line the update added
-  is kept. Files with a carriage return are never sent. The compare must list
-  every commit (`total_commits`). `roles/*/tasks/*` and `roles/*/handlers/*`
-  are never edited.
+  indentation walk of the old or new file). A list item at the same column
+  as its parent key (as in the AI app `command:` / `env:` lists) stays under
+  that key. Unchanged lines whose ancestor stack or block key moved are
+  checked too: if either side is a command/image/env-like key, the patch is
+  rejected. Tab indentation in a touched file is rejected. Rejected: a change
+  under `command`, `args`, `extraArgs`, `shell`, `image`, `env`, `host`,
+  `tag`, or any other key in the keyword list; a change inside any `|` / `>`
+  block unless the key is clearly prose (`note` or `description`); a `<<:`
+  merge key; `{{` anywhere in an added or removed line; a `://` URL; a
+  secret-looking line; a version or digest; a dotted hostname (`foo.example`,
+  with or without a path); an RBAC, CRD or NetworkPolicy kind or key; and any
+  of these words in any case: image, repository, registry, chart, source,
+  digest, checksum, privileged, hostPath, hostNetwork, hostPID, capabilities,
+  securityContext, runAs, readOnlyRootFilesystem, allowPrivilegeEscalation,
+  command, args, shell, become, RUN, ENTRYPOINT, USER, base64, curl, wget,
+  `sh -c`, eval, bash, tls, insecure. The word `resource` is not treated as
+  `source`, but `resource: foo.example` is still rejected as a hostname. So
+  the fix is a plain key rename or a value edit such as a port or a
+  `resources.requests` amount, including inside a `note: |` or
+  `description: |` block; every line the update added is kept. Files with a
+  carriage return are never sent. The compare must list every commit
+  (`total_commits`).
 - Commit: creates branch `renovate-fixup/<pr>-<sha12>` at the checked head
   SHA (`POST /branches` with `old_ref_name` set to that commit, so Renovate
   pushing meanwhile cannot change it; an existing branch or a tip that is not

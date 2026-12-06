@@ -76,8 +76,6 @@ CONTEXT_KEYS = frozenset({
     "allowprivilegeescalation", "entrypoint", "user", "become", "run",
     "script", "cmd", "raw", "stdin", "inline", "body", "python",
 })
-BLOCK_KEYS = CONTEXT_KEYS | frozenset({"script", "run", "shell", "command", "cmd",
-                                       "raw", "stdin", "inline", "body", "python"})
 MAX_FILES = 5
 MAX_FILE_CHARS = 12_000
 # About 28k characters of data at ~3 characters per token leaves room in
@@ -139,7 +137,8 @@ def denied(path: str) -> bool:
     """Paths the fix-up never edits: everything the approver rates high, plus
     what its rubric rates medium for the path alone (OpenBao, the critical
     set, secret/RBAC/policy/ingress names, runner and Python/Ansible pins),
-    images and Dockerfiles, Ansible tasks and handlers, and the Ansible config.
+    images and Dockerfiles, root playbooks, any tasks dir, role handlers and
+    templates, and the Ansible config.
     """
     name = PurePosixPath(path).name
     low = path.lower()
@@ -159,9 +158,14 @@ def denied(path: str) -> bool:
 
 
 def role_playbook(path: str) -> bool:
-    """Ansible tasks and handlers: a model must not edit them."""
+    """Root playbooks, any tasks dir, and role handlers/templates: never edited."""
     parts = PurePosixPath(path).parts
-    return len(parts) >= 3 and parts[0] == "roles" and parts[2] in ("tasks", "handlers")
+    name = parts[-1] if parts else path
+    if len(parts) == 1 and name.endswith((".yaml", ".yml")):
+        return True
+    if "tasks" in parts[:-1]:
+        return True
+    return len(parts) >= 3 and parts[0] == "roles" and parts[2] in ("handlers", "templates")
 
 
 def safe_path(path: str) -> bool:
@@ -393,13 +397,30 @@ def risky_key(key: str) -> bool:
     return norm_key(key) in CONTEXT_KEYS or bool(CHANGE_KEYWORDS.search(key))
 
 
-def parse_yaml_line(line: str) -> tuple[int, str, int, bool]:
-    """indent of the first token, key (or ''), indent of the key, starts a block scalar."""
+def leading_ws(line: str) -> str:
+    i = 0
+    while i < len(line) and line[i] in " \t":
+        i += 1
+    return line[:i]
+
+
+def has_tab_indent(text: str) -> bool:
+    return any("\t" in leading_ws(line) for line in text.splitlines())
+
+
+def prose_key(key: str) -> bool:
+    return norm_key(key) in {"note", "notes", "description", "descriptions"}
+
+
+def parse_yaml_line(line: str) -> tuple[int, str, int, bool, bool]:
+    """indent, key, key_indent, starts a block scalar, is a list item."""
     indent = len(line) - len(line.lstrip(" "))
     rest = line[indent:]
     token_indent = indent
+    is_list = False
     m = LIST_ITEM.match(rest)
     if m:
+        is_list = True
         rest = rest[m.end():]
         token_indent = indent + m.end()
     key, key_indent = "", token_indent
@@ -410,7 +431,7 @@ def parse_yaml_line(line: str) -> tuple[int, str, int, bool]:
     elif named:
         key, key_indent = named.group(1).strip(), token_indent
     starts_block = bool(key and BLOCK_INDICATOR.search(line))
-    return indent, key, key_indent, starts_block
+    return indent, key, key_indent, starts_block, is_list
 
 
 def annotate_yaml(text: str) -> list[tuple[str, list[str], bool, str]]:
@@ -436,10 +457,17 @@ def annotate_yaml(text: str) -> list[tuple[str, list[str], bool, str]]:
         if not stripped or stripped.startswith("#"):
             out.append((line, [k for _, k in stack], False, ""))
             continue
-        _indent, key, key_indent, starts_block = parse_yaml_line(line)
-        pop_at = key_indent if key else indent
-        while stack and stack[-1][0] >= pop_at:
-            stack.pop()
+        indent, key, key_indent, starts_block, is_list = parse_yaml_line(line)
+        # List items at the same column as their parent key (command:\n- sh,
+        # or the AI app env/command lists) are children of that key, so pop
+        # only strictly deeper frames.
+        if is_list:
+            while stack and stack[-1][0] > indent:
+                stack.pop()
+        else:
+            pop_at = key_indent if key else indent
+            while stack and stack[-1][0] >= pop_at:
+                stack.pop()
         if key:
             stack.append((key_indent, key))
         if starts_block:
@@ -448,15 +476,37 @@ def annotate_yaml(text: str) -> list[tuple[str, list[str], bool, str]]:
     return out
 
 
-def changed_contexts(before: str, after: str) -> list[tuple[str, list[str], bool, str]]:
-    """Every added or removed line, with YAML ancestors from its own file."""
-    a, b = before.splitlines(), after.splitlines()
+def context_is_risky(ancestors: list[str], in_block: bool, block_key: str) -> bool:
+    if any(risky_key(k) for k in ancestors):
+        return True
+    if in_block and not prose_key(block_key):
+        return True
+    return bool(block_key) and risky_key(block_key)
+
+
+def patch_line_problems(before: str, after: str) -> list[str]:
+    """Problems on added or removed lines, and on equal lines whose YAML context moved."""
     a_ann, b_ann = annotate_yaml(before), annotate_yaml(after)
-    out: list[tuple[str, list[str], bool, str]] = []
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+    problems: list[str] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+        None, before.splitlines(), after.splitlines(), autojunk=False,
+    ).get_opcodes():
         if tag != "equal":
-            out += a_ann[i1:i2] + b_ann[j1:j2]
-    return out
+            for ann in a_ann[i1:i2] + b_ann[j1:j2]:
+                problem = line_problem(*ann)
+                if problem:
+                    problems.append(problem)
+            continue
+        for old, new in zip(a_ann[i1:i2], b_ann[j1:j2]):
+            if (old[1], old[2], old[3]) == (new[1], new[2], new[3]):
+                continue
+            if context_is_risky(old[1], old[2], old[3]) or context_is_risky(new[1], new[2], new[3]):
+                problems.append("patch moves a line under a command, image, env or similar key")
+                continue
+            problem = line_problem(*new) or line_problem(*old)
+            if problem:
+                problems.append(problem)
+    return problems
 
 
 def line_problem(line: str, ancestors: list[str] | None = None,
@@ -469,8 +519,8 @@ def line_problem(line: str, ancestors: list[str] | None = None,
         return "patch adds or removes a YAML merge key"
     if any(risky_key(k) for k in ancestors):
         return "patch changes a value under a command, image, env or similar key"
-    if in_block and (norm_key(block_key) in BLOCK_KEYS or risky_key(block_key)):
-        return "patch changes a command or script block"
+    if in_block and not prose_key(block_key):
+        return "patch changes a block scalar"
     if "://" in line:
         return "patch adds or removes a URL"
     if rr.looks_like_secret(line):
@@ -501,10 +551,10 @@ def validate_patch(patch: str, originals: dict[str, str], required: dict[str, li
         before, after = set(originals[path].splitlines()), set(new[path].splitlines())
         if any(line in before and line not in after for line in required.get(path, [])):
             raise FixupError("patch undoes the dependency update")
-        for line, ancestors, in_block, block_key in changed_contexts(originals[path], new[path]):
-            problem = line_problem(line, ancestors, in_block, block_key)
-            if problem:
-                raise FixupError(problem)
+        if has_tab_indent(originals[path]) or has_tab_indent(new[path]):
+            raise FixupError("patch uses tab indentation")
+        for problem in patch_line_problems(originals[path], new[path]):
+            raise FixupError(problem)
     return new
 
 
