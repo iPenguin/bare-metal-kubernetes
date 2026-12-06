@@ -46,9 +46,12 @@ resources:
     cpu: 1000m
     memory: 1Gi
 
-# ---------- Persistence (correct path) ----------
+# ---------- Persistence ----------
 persistence:
-  # Main user-data volume – THIS is the important one
+  # Writable user-data PVC. Dashy v3+ reads and writes
+  # /app/user-data/conf.yml from the UI. Git does not own the live file.
+  # targetSelector is required so the seed initContainer also gets the PVC
+  # (the chart otherwise mounts persistence only on the primary container).
   user-data:
     enabled: true
     type: pvc
@@ -56,27 +59,40 @@ persistence:
     size: 2Gi
     storageClass: "ceph-block"
     mountPath: /app/user-data
+    targetSelector:
+      main:
+        main:
+          mountPath: /app/user-data
+        seed-conf:
+          mountPath: /app/user-data
 
-  # Read-only config from the chart-managed dashy-conf ConfigMap (configmap:
-  # below; the chart only mounts ConfigMaps it renders itself). Dashy v3+
-  # reads /app/user-data/conf.yml. subPath mounts do not live-update, so
-  # restart the pod after a config change (Argo does not do this itself).
+  # Chart-managed dashy-conf ConfigMap (configmap: below; the chart only
+  # mounts ConfigMaps it renders itself). Seed only: the initContainer
+  # copies this to the PVC when conf.yml is missing. Not mounted on the
+  # main container, so UI saves can write the live file.
   conf:
     enabled: true
     type: configmap
     objectName: dashy-conf
-    mountPath: /app/user-data/conf.yml
+    mountPath: /seed/conf.yml
     subPath: conf.yml
     readOnly: true
+    targetSelector:
+      main:
+        seed-conf:
+          mountPath: /seed/conf.yml
+          subPath: conf.yml
+          readOnly: true
 
   # Optional: keep icons volume (or remove if you put icons inside user-data)
   icons:
     enabled: false               # recommended: put icons inside user-data instead
 
-# Dashy config, read-only (GitOps). Public repo: no credentials or unlisted
-# URLs here. statusCheck is off while the dashboard has no auth in front of
-# it, since anyone could otherwise make the pod probe URLs; turn it on once
-# auth exists. Add sections here, then restart the pod (subPath mount).
+# First-start seed only. Public repo: no credentials or unlisted URLs here.
+# After the first seed, edit the dashboard in the UI. Changing this block
+# does not update a conf.yml that already exists on the PVC. statusCheck
+# can be turned on in the UI now that auth sits in front of the dashboard;
+# add a matching egress rule in network-policy.yaml in the same change.
 configmap:
   dashy-conf:
     enabled: true
@@ -95,6 +111,25 @@ workload:
   main:
     podSpec:
       automountServiceAccountToken: false
+      # Reuses the Dashy image (has /bin/sh). Copies the seed only when
+      # /app/user-data/conf.yml is absent; never overwrites an existing file.
+      # Inherits securityContext.container (uid 1000, read-only root, drop ALL).
+      initContainers:
+        seed-conf:
+          enabled: true
+          type: init
+          imageSelector: image
+          command:
+            - /bin/sh
+            - -c
+            - "[ -f /app/user-data/conf.yml ] || cp /seed/conf.yml /app/user-data/conf.yml"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
       containers:
         main:
           env:

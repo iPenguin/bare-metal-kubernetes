@@ -171,14 +171,15 @@ configs, recipes, and prompts do not belong in this repo.
 
 `argo-apps/apps/dashy` (TrueCharts chart, multi-source ApplicationSet; the app
 directory is a kustomization holding the CiliumNetworkPolicy) at
-`dashy.clt.milco.casa`. Dashy v3+ reads `/app/user-data/conf.yml`. The config
-is read-only GitOps: the `configmap.dashy-conf` block in `values.yaml` is
-mounted by `persistence.conf` (subPath, read-only) over the `user-data` PVC
-(the chart can only mount ConfigMaps it renders itself). UI saves fail by
-design. A subPath mount does not live-update, so after editing the config run
-`kubectl -n dashy rollout restart deploy/dashy`. Alternative if UI edits should
-persist: drop `persistence.conf` and seed `conf.yml` onto the PVC with an
-initContainer when it is missing.
+`dashy.clt.milco.casa`. Dashy v3+ reads and writes `/app/user-data/conf.yml` on
+the `user-data` PVC. Edit the dashboard in the UI. The `configmap.dashy-conf`
+block in `values.yaml` is only a first-start seed (`persistence.conf` mounted
+at `/seed/conf.yml`); an initContainer copies it to the PVC when that file is
+missing and never overwrites an existing file. Argo does not own the live
+config. To reset to the git seed, delete `/app/user-data/conf.yml` and restart
+the pod (`kubectl -n dashy rollout restart deploy/dashy`). Dashy keeps
+backups in `/app/user-data/config-backups`. Public repo: no credentials or
+unlisted URLs in the seed.
 
 The image is pinned `4.10.4@sha256:...` in `values.yaml` (Renovate
 helm-values bumps the tag and digest). The container runs as uid 1000
