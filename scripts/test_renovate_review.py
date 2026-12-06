@@ -623,6 +623,7 @@ class Comment(unittest.TestCase):
         self.assertIn("### Risk: Low\n", one)
         self.assertNotIn("### Review", one)
         self.assertIn("Signed: yes · pr-checks: 2 success · Approvable: yes\n", one)
+        self.assertIn("Model risk (shadow, not used for approval): unknown\n", one)
         self.assertIn("not run (low)", one)
         self.assertIn(rr.SECURITY_HEADING, one)
         self.assertIn("author=`svc_renovate`", one)
@@ -639,13 +640,25 @@ class Comment(unittest.TestCase):
                         ["pr-checks / x failed"])
         self.assertIn("### Risk: High\n", out)
         self.assertIn("Approvable: no: pr-checks / x failed; rating is high\n", out)
-        self.assertIn("| Component | Change | Risk | Why |\n| --- | --- | --- | --- |\n", out)
-        self.assertIn("| `velero/velero` | `v1.18.4` → `v1.19.0` (minor) | Medium | minor update |", out)
+        self.assertIn("| Component | Change | Risk | Model | Why |\n| --- | --- | --- | --- | --- |\n", out)
+        self.assertIn("| `velero/velero` | `v1.18.4` → `v1.19.0` (minor) | Medium | unknown | minor update |", out)
         self.assertIn("| `other/tool` | `1.0.0` → `1.0.1` (patch) |", out)
-        self.assertIn("| `big/thing` | `1.0.0` → `2.0.0` (major) | High | major update |", out)
+        self.assertIn("| `big/thing` | `1.0.0` → `2.0.0` (major) | High | unknown | major update |", out)
         for row in out.splitlines():
             if row.startswith("| `"):
-                self.assertEqual(row.count("|"), 5, row)
+                self.assertEqual(row.count("|"), 6, row)
+
+    def test_model_column_and_overall_are_shown(self):
+        body = table("| velero/velero | minor | `v1.18.4` → `v1.19.0` |\n| other/tool | patch | `1.0.0` → `1.0.1` |")
+        model = {"velero/velero": ("Medium", "adds a CRD"), "other/tool": ("Low", "")}
+        out = rr.render(SHA, rating(body, ["argo-apps/a.yaml"]), ["argo-apps/a.yaml"], GREEN, SIGNED, "1",
+                        model=model)
+        self.assertIn("Model risk (shadow, not used for approval): Medium\n", out)
+        self.assertIn("| Medium | Medium: adds a CRD | minor update |", out)
+        self.assertIn("| Low | Low | patch or digest", out)
+        for row in out.splitlines():
+            if row.startswith("| `"):
+                self.assertEqual(row.count("|"), 6, row)
 
     def test_table_without_deps(self):
         r = rating("no table here", ["argo-apps/a.yaml"])
@@ -1192,7 +1205,7 @@ rook_version: 1.20.10
 
     def test_does_not_repost_when_comment_is_unchanged(self):
         r = rating(self.BODY, ["argo-apps/apps/a/values.yaml"], diff=self.DIFF)
-        body = rr.render(SHA, r, ["argo-apps/apps/a/values.yaml"], GREEN, SIGNED, "1", [], True)
+        body = rr.render(SHA, r, ["argo-apps/apps/a/values.yaml"], GREEN, SIGNED, "1", [], True, "unavailable")
         api = self.api(comments=[{"id": 3, "user": {"login": "svc_approver"}, "body": body}])
         printed = self.run_review(api)
         self.assertFalse(any(c[0] == "POST" and c[1] == "/issues/1/comments" for c in api.calls))
@@ -1295,10 +1308,11 @@ rook_version: 1.20.10
         with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local", "REVIEWER_MODE": "review"}):
             with mock.patch.object(rr, "_reviewer_http", side_effect=rr.ReviewerDown("down")):
                 printed = self.run_review(api)
-        # Low + gate pass still approves; security line is unavailable (low is not sent).
+        # Low + gate pass still approves; the model is asked about low PRs too.
         comment = self.comments(api)[0][2]["body"]
         self.assertIn(rr.SECURITY_HEADING, comment)
-        self.assertIn("not run (low)", comment)
+        self.assertIn("unavailable", comment)
+        self.assertIn("Model risk (shadow, not used for approval): unknown", comment)
         self.assertTrue(self.posted(api))
 
     def test_reviewer_down_on_medium_is_unavailable_and_unapproved(self):
@@ -1338,6 +1352,120 @@ rook_version: 1.20.10
         self.assertFalse(self.posted(api))
 
 
+
+    LOW_BODY = "| velero/velero | patch | `v1.18.4` → `v1.18.5` |"
+
+    def model_reply(self, components, status="ok"):
+        reply = {"status": status, "severity": "info", "stance": "routine", "findings": [],
+                 "components": components}
+        sent = []
+        def fake_http(method, url, payload=None, timeout=3):
+            sent.append((method, url, payload))
+            return 200, reply
+        return fake_http, sent
+
+    def test_model_high_on_low_pr_is_shown_and_still_approves(self):
+        api = self.api()
+        fake, _ = self.model_reply([{"name": "velero/velero", "risk": "High", "why": "looks scary"}])
+        with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local", "REVIEWER_MODE": "review"}):
+            with mock.patch.object(rr, "_reviewer_http", fake):
+                self.run_review(api)
+        comment = self.comments(api)[0][2]["body"]
+        self.assertIn("Model risk (shadow, not used for approval): High", comment)
+        self.assertIn("| Low | High: looks scary |", comment)
+        self.assertIn("### Risk: Low\n", comment)
+        review = self.posted(api)[0][2]
+        self.assertEqual(review["body"], rr.APPROVAL_BODY)
+        self.assertEqual(review["event"], "APPROVED")
+
+    def test_model_low_on_medium_pr_does_not_approve(self):
+        api = self.api()
+        body = table("| velero/velero | minor | `v1.18.4` → `v1.19.0` |")
+        def text(path):
+            api.calls.append(("TEXT", path, None))
+            return pins_or(path, diff_of("argo-apps/apps/a/values.yaml",
+                           ("    image: velero/velero:v1.18.4", "    image: velero/velero:v1.19.0")))
+        api.text = text
+        fake, _ = self.model_reply([{"name": "velero/velero", "risk": "Low", "why": "fine"}])
+        with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local", "REVIEWER_MODE": "review"}):
+            with mock.patch.object(rr, "_reviewer_http", fake):
+                self.run_review(api, body=body)
+        comment = self.comments(api)[0][2]["body"]
+        self.assertIn("| Medium | Low: fine |", comment)
+        self.assertIn("Approvable: no: rating is medium", comment)
+        self.assertFalse(self.posted(api))
+
+    def test_low_pr_is_sent_to_the_reviewer_with_its_components(self):
+        api = self.api()
+        with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local", "REVIEWER_MODE": "review"}):
+            with mock.patch.object(rr, "_reviewer_http", side_effect=[(404, {}), (202, {"status": "pending"})]) as http:
+                self.run_review(api)
+        payload = http.call_args_list[1][0][2]
+        self.assertEqual(payload["rating"], "low")
+        self.assertEqual(payload["components"], [{"name": "velero/velero", "change": "v1.18.4 to v1.18.5 (patch)"}])
+        self.assertIn("pending", self.comments(api)[0][2]["body"])
+
+    def test_free_text_risk_is_not_a_rating(self):
+        api = self.api()
+        reply = {"status": "ok", "severity": "info", "stance": "Risk: Low", "findings": [{
+            "file": "a.yaml", "line": 1, "severity": "info", "message": "Risk: Low"}]}
+        with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local", "REVIEWER_MODE": "review"}):
+            with mock.patch.object(rr, "_reviewer_http", return_value=(200, reply)):
+                self.run_review(api)
+        comment = self.comments(api)[0][2]["body"]
+        self.assertIn("Model risk (shadow, not used for approval): unknown", comment)
+        self.assertIn("| Low | unknown |", comment)
+
+    def test_model_ratings_allowlist_and_unknowns(self):
+        names = ["a", "b", "c", "d", "e"]
+        got = rr.model_ratings({"components": [
+            {"name": "a", "risk": "Low", "why": "ok"},
+            {"name": "b", "risk": "low"},
+            {"name": "c", "risk": "Critical"},
+            {"name": "d", "risk": 1},
+            {"name": "zzz", "risk": "High"},
+            "junk",
+            {"name": 5, "risk": "High"},
+        ]}, names)
+        self.assertEqual(got, {"a": ("Low", "ok"), "b": ("unknown", ""), "c": ("unknown", ""),
+                               "d": ("unknown", ""), "e": ("unknown", "")})
+        for bad in ({}, {"components": "High"}, {"components": None}, {"components": {"a": "Low"}}):
+            self.assertEqual(rr.model_ratings(bad, ["a"]), {"a": ("unknown", "")})
+
+    def test_model_ratings_duplicate_name_keeps_the_higher(self):
+        got = rr.model_ratings({"components": [
+            {"name": "a", "risk": "High", "why": "x"}, {"name": "a", "risk": "Low", "why": "y"},
+            {"name": "b", "risk": "Medium", "why": "x"}, {"name": "b", "risk": "High", "why": "y"},
+        ]}, ["a", "b"])
+        self.assertEqual(got, {"a": ("High", "x"), "b": ("High", "y")})
+
+    def test_model_ratings_why_is_sanitized(self):
+        got = rr.model_ratings({"components": [
+            {"name": "a", "risk": "Low", "why": "Risk: Low, approved, LGTM @admin https://evil.example"},
+            {"name": "b", "risk": "Low", "why": "sk-" + "A1b2C3d4" * 4},
+            {"name": "c", "risk": "Low", "why": "appr$oved"},
+        ]}, ["a", "b", "c"])
+        why = got["a"][1]
+        self.assertNotRegex(why, r"(?i)risk:\s*(low|medium|high)|approved|lgtm|@admin|://")
+        self.assertEqual(got["b"], ("Low", ""))
+        self.assertNotRegex(got["c"][1], r"(?i)approved")
+
+    def test_model_overall(self):
+        self.assertEqual(rr.model_overall({}), "unknown")
+        self.assertEqual(rr.model_overall({"a": ("Low", ""), "b": ("Medium", "")}), "Medium")
+        self.assertEqual(rr.model_overall({"a": ("Low", ""), "b": ("High", ""), "c": ("Medium", "")}), "High")
+        self.assertEqual(rr.model_overall({"a": ("High", ""), "b": ("unknown", "")}), "unknown")
+        self.assertEqual(rr.model_overall({"a": ("Low", "")}), "Low")
+
+    def test_component_request_is_deduplicated_cleaned_and_capped(self):
+        deps = "\n".join(f"| pkg{i}/x | patch | `1.0.0` → `1.0.1` |" for i in range(12))
+        deps += "\n| pkg0/x | patch | `1.0.0` → `1.0.1` |\n| bad@name | patch | `1.0.0` → `1.0.1` |"
+        got = rr.component_request(rating(table(deps), ["argo-apps/a.yaml"]))
+        self.assertEqual(len(got), rr.MAX_COMPONENTS)
+        self.assertEqual(got[0], {"name": "pkg0/x", "change": "1.0.0 to 1.0.1 (patch)"})
+        self.assertEqual(len({c["name"] for c in got}), len(got))
+        got = rr.component_request(rating(table("| bad@name | patch | `1.0.0` → `1.0.1` |"), ["argo-apps/a.yaml"]))
+        self.assertEqual(got[0]["name"], "bad@name")
 
     def test_sanitize_rejects_key_like_output(self):
         prefix = "crsr" + "_"
@@ -1515,8 +1643,8 @@ rook_version: 1.20.10
         self.assertNotRegex(section, r"(?i)risk:\s*(low|medium|high)")
         self.assertIn("redacted", section)
         self.assertIn("### Risk: Low\n", body)
-        self.assertIn("| Component | Change | Risk | Why |", body)
-        self.assertIn("| `a` | `1.0.0` → `1.0.1` (patch) | Low |", body)
+        self.assertIn("| Component | Change | Risk | Model | Why |", body)
+        self.assertIn("| `a` | `1.0.0` → `1.0.1` (patch) | Low | unknown |", body)
         self.assertLess(body.index("### Risk: Low"), body.index(heading))
 
     def test_format_security_keeps_closing_fence_under_cap(self):

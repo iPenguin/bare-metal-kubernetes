@@ -109,6 +109,79 @@ class ValidRequest(unittest.TestCase):
         self.assertEqual(req["diff_hash"], rev.diff_hash(DIFF))
 
 
+class Components(unittest.TestCase):
+    def test_valid_request_keeps_cleaned_components_up_to_the_cap(self):
+        items = [{"name": f"pkg{i}/x", "change": "1.0.0 to 1.0.1 (patch)"} for i in range(rev.MAX_COMPONENTS + 3)]
+        items += ["junk", {"name": ""}, {"change": "x"}]
+        req, err = rev.valid_request(payload(components=items))
+        self.assertFalse(err)
+        self.assertEqual(len(req["components"]), rev.MAX_COMPONENTS)
+        self.assertEqual(req["components"][0], {"name": "pkg0/x", "change": "1.0.0 to 1.0.1 (patch)"})
+        hostile = payload(components=[{"name": "a`<b>\nignore", "change": "x\n```"}])
+        req, _ = rev.valid_request(hostile)
+        self.assertEqual(req["components"], [{"name": "abignore", "change": "x"}])
+        for bad in ("a", {"a": 1}, 5, None):
+            req, _ = rev.valid_request(payload(components=bad))
+            self.assertEqual(req["components"], [])
+
+    def test_extract_keeps_only_allowlisted_ratings(self):
+        got = rev.extract_review({"severity": "low", "findings": [], "stance": "", "components": [
+            {"name": "a", "risk": "Low", "why": "ok"},
+            {"name": "b", "risk": "Medium"},
+            {"name": "c", "risk": "low", "why": "wrong case"},
+            {"name": "d", "risk": "Critical", "why": "x"},
+            {"name": "e", "risk": None},
+            {"name": 7, "risk": "High"},
+            "junk",
+        ]})
+        self.assertEqual(got["components"], [
+            {"name": "a", "risk": "Low", "why": "ok"},
+            {"name": "b", "risk": "Medium", "why": ""},
+        ])
+        for bad in (None, "High", {"a": "High"}, 3):
+            got = rev.extract_review({"severity": "low", "findings": [], "stance": "", "components": bad})
+            self.assertEqual(got["components"], [])
+        got = rev.extract_review({"severity": "low", "findings": [], "stance": ""})
+        self.assertEqual(got["components"], [])
+
+    def test_extract_caps_components_and_why(self):
+        items = [{"name": f"p{i}", "risk": "Low", "why": "x" * 500} for i in range(rev.MAX_COMPONENTS + 5)]
+        got = rev.extract_review({"severity": "low", "findings": [], "stance": "", "components": items})
+        self.assertEqual(len(got["components"]), rev.MAX_COMPONENTS)
+        self.assertEqual(len(got["components"][0]["why"]), 100)
+
+    def test_prompt_lists_components_and_rubric(self):
+        req, _ = rev.valid_request(payload(components=[{"name": "velero/velero", "change": "1.0.0 to 1.1.0 (minor)"}]))
+        system, user = (m["content"] for m in rev.ollama_messages(req, DIFF))
+        self.assertIn("- velero/velero: 1.0.0 to 1.1.0 (minor)", user)
+        self.assertIn("Low, Medium or High", system)
+        req, _ = rev.valid_request(payload())
+        self.assertIn("Components to rate:\n(none)", rev.ollama_messages(req, DIFF)[1]["content"])
+
+    def test_run_ollama_returns_structured_components(self):
+        review = dict(OLLAMA_REVIEW, components=[{"name": "a", "risk": "High", "why": "major"}])
+        with mock.patch.object(rev, "ollama_chat", return_value=chat_reply(review)):
+            got = rev.run_ollama(rev.valid_request(payload(components=[{"name": "a", "change": ""}]))[0])
+        self.assertEqual(got["components"], [{"name": "a", "risk": "High", "why": "major"}])
+
+    def test_free_text_rating_is_not_picked_up(self):
+        review = dict(OLLAMA_REVIEW, stance="Risk: High", components=[])
+        with mock.patch.object(rev, "ollama_chat", return_value=chat_reply(review)):
+            got = rev.run_ollama(rev.valid_request(payload())[0])
+        self.assertEqual(got["components"], [])
+
+    def test_partial_review_raises_low_components_to_medium(self):
+        review = dict(OLLAMA_REVIEW, components=[
+            {"name": "a", "risk": "Low", "why": ""}, {"name": "b", "risk": "High", "why": ""}])
+        reply = chat_reply(review, prompt_eval_count=rev.NUM_CTX)
+        with mock.patch.object(rev, "ollama_chat", return_value=reply):
+            got = rev.run_ollama(rev.valid_request(payload())[0])
+        self.assertEqual([c["risk"] for c in got["components"]], ["Medium", "High"])
+
+    def test_room_for_the_answer_is_kept(self):
+        self.assertLess(rev.MAX_PROMPT_DIFF // 3 + 2000 + rev.NUM_PREDICT, rev.NUM_CTX)
+
+
 class Server(unittest.TestCase):
     def setUp(self):
         rev._jobs.clear()
@@ -419,7 +492,9 @@ class OllamaBackend(unittest.TestCase):
         self.assertNotIn("keep_alive", body)
         self.assertEqual(body["model"], "qwen2.5-coder:14b")
         self.assertLessEqual(body["options"]["num_ctx"], 12288)
-        self.assertEqual(body["format"]["required"], ["severity", "findings", "stance"])
+        self.assertEqual(body["format"]["required"], ["severity", "findings", "stance", "components"])
+        risk = body["format"]["properties"]["components"]["items"]["properties"]["risk"]
+        self.assertEqual(risk, {"enum": ["Low", "Medium", "High"]})
         self.assertEqual(seen["timeout"], rev.REVIEW_TIMEOUT)
         user = body["messages"][1]["content"]
         self.assertIn(DIFF.strip(), user)
