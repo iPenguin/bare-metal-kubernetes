@@ -768,7 +768,7 @@ def _reviewer_http(method: str, url: str, payload: dict | None = None, timeout: 
     return code, parsed
 
 
-# Documented Cursor API key prefix is crsr_ (cursor.com/docs/api). Also
+# Legacy Cursor API key prefix crsr_ is still checked. Also
 # catch generic key-like prefixes, anchored so rk-/sk- cannot match inside
 # words like network-policy or disk-pressure. Digit-heavy tokens are
 # checked per whitespace-separated token after punctuation is stripped:

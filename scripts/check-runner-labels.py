@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fail if a workflow here targets a runner that hands jobs a Docker socket.
 
-docker-build is for image-build workflows (ai-base.yaml and
-renovate-reviewer.yaml) only, and those workflows must not run on pull
+docker-build is for image-build workflows (ai-base.yaml) only, and
+those workflows must not run on pull
 requests. docker is for app repos, never this one. Labels aren't access
 control: this catches mistakes, not a PR that edits both files.
 """
@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 
 BUILD_LABEL = "docker-build"
-BUILD_WORKFLOWS = frozenset({"ai-base.yaml", "renovate-reviewer.yaml"})
+BUILD_WORKFLOWS = frozenset({"ai-base.yaml"})
 APP_LABEL = "docker"
 PR_EVENTS = {"pull_request", "pull_request_target"}
 

@@ -27,7 +27,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: renovate-reviewer
-          image: harbor.clt.milco.casa/homelab/renovate-reviewer:sha-259b0e967766@sha256:f30a35ef6d08ec002add27f268ded8adffa824a42db5f29d13d20f20ebe403a3
+          # Same image as the approver CronJob; the script is a ConfigMap.
+          image: docker.io/library/python:3.12.16-trixie@sha256:9dd21fafb95870b99f9faa703a947d08feeb673048ad556e92ce503d0c086a95
           imagePullPolicy: IfNotPresent
           command:
             - /usr/local/bin/python3
@@ -40,31 +41,16 @@ spec:
               value: "1"
             - name: PYTHONUNBUFFERED
               value: "1"
-            - name: HOME
-              value: /work
             - name: TMPDIR
               value: /tmp
             # Same tag as models.pull in ai/open-webui-values.yaml.
             - name: OLLAMA_MODEL
               value: qwen2.5-coder:14b
-            # Exact CLI model id is unverified; override after `agent models`.
-            - name: CURSOR_MODEL
-              value: grok-4.5
             - name: REVIEWER_MODE
               valueFrom:
                 configMapKeyRef:
                   name: renovate-reviewer-config
                   key: REVIEWER_MODE
-            - name: REVIEWER_BACKEND
-              valueFrom:
-                configMapKeyRef:
-                  name: renovate-reviewer-config
-                  key: REVIEWER_BACKEND
-            - name: CURSOR_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: cursor-api-key
-                  key: token
           resources:
             requests:
               cpu: 100m
@@ -98,17 +84,12 @@ spec:
             - name: script
               mountPath: /scripts
               readOnly: true
-            - name: work
-              mountPath: /work
             - name: tmp
               mountPath: /tmp
       volumes:
         - name: script
           configMap:
             name: renovate-reviewer-script
-        - name: work
-          emptyDir:
-            sizeLimit: 256Mi
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
