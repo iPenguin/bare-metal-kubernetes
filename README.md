@@ -42,6 +42,30 @@ SSH is not forwarded from the WAN; connect over WireGuard. `configure-os` instal
 `AllowUsers` from `sshd_allow_users` (default: the `remote_users` accounts).
 `ansible-playbook run.yaml --tags sshd` applies only that part of `configure-os`.
 
+## Unattended upgrades
+
+`configure-os` keeps unattended-upgrades on, limited to Ubuntu security and
+ESM origins plus the release pocket (security updates can need new
+dependencies from there). It does not enable `-updates`. Automatic reboot
+is off. All metal nodes share one apt timer schedule: 05:00 package-list
+refresh, 06:00 upgrade, 15-minute stagger.
+
+These packages are excluded from unattended-upgrades. Apply them monthly
+with `ansible-playbook run.yaml --tags configure-os` (the "Update all
+packages" task still upgrades them), then drain and reboot one node at a
+time. Do the same rolling reboot after the first apply so kernels and
+NVIDIA drivers converge. A pending reboot is `/var/run/reboot-required`;
+a held kernel waiting for that run shows in `apt list --upgradable`.
+
+- NVIDIA drivers and userspace (`nvidia-*`, `libnvidia-*`,
+  `linux-modules-nvidia-*`, `linux-objects-nvidia-*`,
+  `linux-signatures-nvidia-*`, `linux-restricted-modules-*`,
+  `xserver-xorg-video-nvidia-*`)
+- Kernel images, headers, and modules (`linux-image-*`, `linux-headers-*`,
+  `linux-modules-*`, `linux-generic*`)
+- Cluster runtime (`cri-o`, `kubelet`, `kubeadm`, `kubectl`, `cri-tools`),
+  already dpkg-held by the crio and kubernetes roles
+
 ## Lint and CI
 
 `ansible-lint` passes at the `safety` profile (`.ansible-lint`, `.yamllint`). Run it

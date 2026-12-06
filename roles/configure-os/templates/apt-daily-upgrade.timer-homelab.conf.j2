@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+# Same upgrade hour on every node. Vendor delay is 60m; 15m is enough to
+# stagger downloads on a small LAN and stays on the same calendar day.
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 06:00:00
+RandomizedDelaySec=15m
+Persistent=true

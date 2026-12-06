@@ -4,3 +4,13 @@
   ansible.builtin.service:
     name: ssh
     state: reloaded
+
+- name: Reload systemd and restart apt timers
+  ansible.builtin.systemd:
+    daemon_reload: true
+    name: "{{ item }}"
+    enabled: true
+    state: restarted
+  loop:
+    - apt-daily.timer
+    - apt-daily-upgrade.timer
