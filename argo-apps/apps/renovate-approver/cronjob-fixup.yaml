@@ -1,7 +1,7 @@
 ---
 # Fix-up for medium and high Renovate PRs whose pr-checks failed (see
 # docs/apps.md, Renovate fix-up). Shipped suspended. Unsuspend only after
-# svc_fixup, its EditBots membership and the OpenBao token are in place.
+# svc_fixup, its Fixup team and the OpenBao token are in place.
 # Kill switch: suspend: true in git, or FIXUP_MODE=off.
 apiVersion: batch/v1
 kind: CronJob

@@ -552,8 +552,8 @@ volume), and holds only `svc_fixup`'s token from OpenBao
 - Eligible: an open, non-draft `svc_renovate` PR from a `renovate/*` branch of
   this repo into master, no `bot/skip` label, rated medium or high, every
   commit authored and committed by `svc_renovate`, the newest pr-checks run
-  on the head SHA finished as a failure, and no `renovate-fixup` commit
-  status on that SHA. At most `FIXUP_MAX_PRS` (1) per run, one attempt per
+  on the head SHA finished as a failure, no `renovate-fixup` commit status
+  on that SHA and no open fix-up PR for it. At most `FIXUP_MAX_PRS` (1) per run, one attempt per
   head SHA: it posts `renovate-fixup` `pending` first, then `success` or
   `warning` with the reason. The status is not a required check.
 - Model call: one `POST /api/chat` (`qwen2.5-coder:14b`, `num_ctx` 12288,
@@ -571,15 +571,18 @@ volume), and holds only `svc_fixup`'s token from OpenBao
   no added line with `://` or that looks like a secret, every line the update
   added is kept, and `git apply --check` passes in a scratch tree.
 - Commit: re-reads the PR head and stops if it moved, then commits the new
-  file contents to the Renovate branch with the Gitea contents API (blob SHAs
-  pinned), so Gitea signs it. An unverified signature is reported as
-  `warning`. CI reruns on the new head. The extra commit makes the PR
-  unapprovable for `svc_approver` (every commit must be `svc_renovate`'s), so
-  an owner reviews and merges it. Renovate treats a branch with another author's
-  commit as modified and stops rebasing it.
+  file contents (blob SHAs pinned) with the Gitea contents API, so Gitea signs
+  it, to a new branch `renovate-fixup/<pr>-<sha12>` cut from the Renovate head,
+  and opens a PR from it to master that supersedes the Renovate PR. The
+  Renovate branch is never touched (`renovate/**` is push-protected to the
+  Renovate team), so Renovate keeps managing its PR. An unverified signature
+  is reported as `warning`. The fix-up PR is not `svc_renovate`'s, so
+  `svc_approver` never approves it; an owner reviews and merges it. No new
+  attempt while a fix-up PR for that Renovate PR is open.
 - Kill switch: `suspend: true` in git, or `FIXUP_MODE=off` on the CronJob.
-- Account: Gitea bot user `svc_fixup` in team EditBots (write on this repo),
-  not in Approvers or Owners and not on any merge or push whitelist; token
+- Account: Gitea bot user `svc_fixup`, alone in team Fixup with access only to
+  this repo (code and pulls write, actions read, the rest read or none), not
+  in Approvers, Owners or Renovate and on no merge or push whitelist; token
   scope `write:repository` only.
 - Local dry run (prints the patch, writes nothing; needs Ollama on
   `OLLAMA_URL`, for example a port-forward):

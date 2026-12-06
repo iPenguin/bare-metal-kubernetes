@@ -52,9 +52,9 @@ FAILED_RUN = {"id": 9, "status": "completed", "conclusion": "failure"}
 
 
 class Eligibility(unittest.TestCase):
-    def reason(self, pr=None, commits=None, statuses=None, run=FAILED_RUN, level=rr.MEDIUM):
+    def reason(self, pr=None, commits=None, statuses=None, run=FAILED_RUN, level=rr.MEDIUM, fixups=None):
         return fx.skip_reason(pr or renovate_pr(), REPO, [commit()] if commits is None else commits,
-                              statuses or [], run, level)
+                              statuses or [], run, level, fixups)
 
     def test_failing_medium_renovate_pr_is_eligible(self):
         self.assertEqual(self.reason(), "")
@@ -71,6 +71,7 @@ class Eligibility(unittest.TestCase):
             "rated low": dict(level=rr.LOW),
             "has a commit not by svc_renovate": dict(commits=[commit(), commit("svc_fixup")]),
             "already attempted on this SHA": dict(statuses=[{"context": "renovate-fixup"}]),
+            "a fix-up PR is already open": dict(fixups={7}),
             "no pr-checks run on the head SHA": dict(run=None),
             "pr-checks still running": dict(run={"id": 9, "status": "running"}),
             "pr-checks did not fail": dict(run={"id": 9, "status": "completed", "conclusion": "success"}),
@@ -78,6 +79,16 @@ class Eligibility(unittest.TestCase):
         for want, kw in cases.items():
             with self.subTest(want):
                 self.assertEqual(self.reason(**kw), want)
+
+
+    def test_open_fixups_reads_fixup_branches_only(self):
+        prs = [
+            {"state": "open", "head": {"ref": "renovate-fixup/7-" + "b" * 12}},
+            {"state": "closed", "head": {"ref": "renovate-fixup/8-" + "b" * 12}},
+            {"state": "open", "head": {"ref": "renovate-fixup/9-nothex"}},
+            {"state": "open", "head": {"ref": "renovate/demo"}},
+        ]
+        self.assertEqual(fx.open_fixups(prs), {7})
 
 
 class Patch(unittest.TestCase):
@@ -208,6 +219,8 @@ class FakeGitea:
             self.posts.append((path, data))
             if path == "/contents":
                 return {"commit": {"sha": "d" * 40}, "verification": {"verified": self.verified}}
+            if path == "/pulls":
+                return {"number": 124}
             return {}
         if path == f"/commits/{HEAD}/status":
             return {"statuses": []}
@@ -245,20 +258,25 @@ class Attempt(unittest.TestCase):
     def statuses(self, api):
         return [(d["state"], d["description"]) for p, d in api.posts if p.startswith("/statuses/")]
 
-    def test_commits_fix_to_renovate_branch(self):
+    def test_opens_fixup_pr_from_new_branch(self):
         api = FakeGitea()
         called, chat = self.run_attempt(api)
         self.assertTrue(called)
         self.assertEqual(chat.call_args.kwargs["fmt"], fx.FIXUP_SCHEMA)
         path, data = next(x for x in api.posts if x[0] == "/contents")
         self.assertEqual(data["branch"], "renovate/demo-1.x")
+        self.assertEqual(data["new_branch"], "renovate-fixup/7-" + "b" * 12)
+        self.assertNotIn("force_push", data)
+        _, opened = next(x for x in api.posts if x[0] == "/pulls")
+        self.assertEqual((opened["head"], opened["base"]), (data["new_branch"], "master"))
+        self.assertTrue(opened["title"].startswith("fix-up for #7: rename oldPort"))
+        self.assertIn("supersedes #7", opened["body"])
         self.assertEqual(data["files"][0]["path"], PATH)
         self.assertEqual(data["files"][0]["sha"], "e" * 40)
         self.assertEqual(base64.b64decode(data["files"][0]["content"]).decode(),
                          ORIGINAL.replace("oldPort", "port"))
         self.assertTrue(data["message"].startswith("fix(renovate): rename oldPort"))
-        self.assertEqual(self.statuses(api), [("pending", "fix-up running"),
-                                              ("success", "fix-up committed dddddddddddd")])
+        self.assertEqual(self.statuses(api), [("pending", "fix-up running"), ("success", "fix-up PR 124")])
         self.assertIn("oldPort was renamed", chat.call_args.args[0][1]["content"])
 
     def test_dry_run_writes_nothing(self):
@@ -269,7 +287,7 @@ class Attempt(unittest.TestCase):
     def test_head_moved_is_a_warning(self):
         api = FakeGitea(head_after="f" * 40)
         self.run_attempt(api)
-        self.assertFalse(any(p == "/contents" for p, _ in api.posts))
+        self.assertFalse(any(p in ("/contents", "/pulls") for p, _ in api.posts))
         self.assertEqual(self.statuses(api)[-1], ("warning", "no fix: head moved before commit"))
 
     def test_invalid_patch_is_a_warning(self):
@@ -282,7 +300,7 @@ class Attempt(unittest.TestCase):
     def test_unsigned_commit_is_a_warning(self):
         api = FakeGitea(verified=False)
         self.run_attempt(api)
-        self.assertIn("not signed", self.statuses(api)[-1][1])
+        self.assertIn("unsigned commit", self.statuses(api)[-1][1])
 
     def test_mode_off_does_nothing(self):
         with mock.patch.dict(fx.os.environ, {"FIXUP_MODE": "off"}):

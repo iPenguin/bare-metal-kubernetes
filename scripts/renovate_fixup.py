@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Fix-up CronJob: ask the local Ollama model for a small patch when a
-medium or high Renovate PR fails pr-checks, and commit it to that PR.
+medium or high Renovate PR fails pr-checks, and open it as a separate PR.
 
 A PR is eligible only if it is an open, non-draft PR by svc_renovate from
 a renovate/* branch of this repo into master, has no `bot/skip` label, is
 rated medium or high by the approver's rubric, every commit is authored and
 committed by svc_renovate (so it was never fixed up), the newest pr-checks
 run on the head SHA finished with a failure, and the head SHA has no
-`renovate-fixup` status yet. One attempt per head SHA: a `pending` status
-is posted before the model call, then `success` or `warning`.
+`renovate-fixup` status yet, and no fix-up PR for it is open. One attempt
+per head SHA: a `pending` status is posted before the model call, then
+`success` or `warning`.
 
 The model gets the PR's touched files, its diff and the tail of each failed
 job log, all as untrusted data between per-request nonce markers, and must
@@ -17,9 +18,11 @@ the PR touches and that were sent, never a high-risk path (CI, scripts,
 Renovate and lint config, bootstrap, the approver itself), creates, deletes
 or renames nothing, changes at most FIXUP_MAX_LINES lines, adds no URL or
 secret-looking line, keeps every line the update added, and passes
-`git apply --check`. A valid patch is committed to the Renovate branch
-through the Gitea contents API (Gitea signs it); CI then decides. It never
-merges, approves, pushes to master or edits other branches.
+`git apply --check`. A valid patch is committed through the Gitea contents
+API (Gitea signs it) to a new `renovate-fixup/<pr>-<sha12>` branch cut from
+the Renovate head, and a PR to master is opened from it; CI then decides.
+Renovate's branch (push-protected to the Renovate team) is never touched.
+It never merges, approves, pushes to master or edits existing branches.
 
 FIXUP_MODE is the kill switch: off (default) or fix. `--dry-run` prints the
 patch and writes nothing. Stdlib only, plus git for `git apply`.
@@ -42,6 +45,8 @@ import renovate_review as rr
 import renovate_reviewer as rev
 
 STATUS_CONTEXT = "renovate-fixup"
+FIX_BRANCH_PREFIX = "renovate-fixup/"
+FIX_BRANCH_RE = re.compile(r"renovate-fixup/(\d+)-[0-9a-f]{12}")
 MAX_FILES = 5
 MAX_FILE_CHARS = 12_000
 # About 28k characters of data at ~3 characters per token leaves room in
@@ -111,8 +116,18 @@ def safe_path(path: str) -> bool:
 
 # ---------- eligibility ----------
 
+def open_fixups(prs: list[dict]) -> set[int]:
+    """Renovate PR numbers that already have an open fix-up PR."""
+    out = set()
+    for pr in prs:
+        m = FIX_BRANCH_RE.fullmatch(str((pr.get("head") or {}).get("ref") or ""))
+        if m and pr.get("state") == "open":
+            out.add(int(m.group(1)))
+    return out
+
+
 def skip_reason(pr: dict, repo: str, commits: list[dict], statuses: list[dict],
-                run: dict | None, level: int) -> str:
+                run: dict | None, level: int, fixups: set[int] | None = None) -> str:
     """Why this PR gets no fix-up attempt; empty means attempt it."""
     head, base = pr.get("head") or {}, pr.get("base") or {}
     if not rr.is_renovate_pr(pr):
@@ -136,6 +151,8 @@ def skip_reason(pr: dict, repo: str, commits: list[dict], statuses: list[dict],
                 return "has a commit not by svc_renovate"
     if any(s.get("context") == STATUS_CONTEXT for s in statuses):
         return "already attempted on this SHA"
+    if int(pr.get("number") or 0) in (fixups or set()):
+        return "a fix-up PR is already open"
     if not run:
         return "no pr-checks run on the head SHA"
     if run.get("status") != "completed":
@@ -385,13 +402,17 @@ def failed_logs(api: rr.Gitea, jobs: list[dict]) -> list[tuple[str, str]]:
     return logs
 
 
-def commit_fix(api: rr.Gitea, number: int, branch: str, head_sha: str,
-               files: dict[str, tuple[str, str]], new: dict[str, str], message: str) -> dict:
-    fresh = api.call("GET", f"/pulls/{number}") or {}
+def commit_fix(api: rr.Gitea, pr: dict, head_sha: str, files: dict[str, tuple[str, str]],
+               new: dict[str, str], message: str, title: str, body: str) -> tuple[dict, dict]:
+    """New branch from the Renovate head with the fix, then a PR to master."""
+    n = int(pr["number"])
+    fresh = api.call("GET", f"/pulls/{n}") or {}
     if str(((fresh.get("head") or {}).get("sha")) or "") != head_sha:
         raise FixupError("head moved before commit")
-    return api.call("POST", "/contents", {
-        "branch": branch,
+    branch = f"{FIX_BRANCH_PREFIX}{n}-{head_sha[:12]}"
+    res = api.call("POST", "/contents", {
+        "branch": str((pr.get("head") or {}).get("ref") or ""),
+        "new_branch": branch,
         "message": message,
         "files": [
             {"operation": "update", "path": p, "sha": files[p][0],
@@ -399,9 +420,11 @@ def commit_fix(api: rr.Gitea, number: int, branch: str, head_sha: str,
             for p, text in new.items()
         ],
     }) or {}
+    opened = api.call("POST", "/pulls", {"head": branch, "base": "master", "title": title, "body": body}) or {}
+    return res, opened
 
 
-def attempt(api: rr.Gitea, pr: dict, repo: str, dry_run: bool) -> bool:
+def attempt(api: rr.Gitea, pr: dict, repo: str, dry_run: bool, fixups: set[int] | None = None) -> bool:
     """Try one PR. True if the model was called."""
     n = int(pr["number"])
     head_sha = str((pr.get("head") or {}).get("sha") or "")
@@ -427,7 +450,7 @@ def attempt(api: rr.Gitea, pr: dict, repo: str, dry_run: bool) -> bool:
     rating = rr.rate(rr.parse_deps(pr.get("body") or ""), files, labels, pins, diff, require_table=True)
     if pin_problem:
         rating.raise_to(rr.MEDIUM, "could not load versions.yaml at the merge base")
-    why = skip_reason(pr, repo, commits, statuses, run, rating.level)
+    why = skip_reason(pr, repo, commits, statuses, run, rating.level, fixups)
     if why:
         print(f"#{n} skip: {why}")
         return False
@@ -478,21 +501,28 @@ def fix(api: rr.Gitea, pr: dict, head_sha: str, files: list[str], diff: str,
         f"Failed jobs: {', '.join(rr.clean(f, 60) for f in failed) or 'unknown'}.\n"
         "Review before merging.\n"
     )
+    title = f"fix-up for #{n}: {title}"[:120]
+    body = (
+        f"Automated fix-up for #{n} at `{head_sha[:12]}` by `{rr.clean(model, 40)}`: pr-checks failed in "
+        f"{', '.join(f'`{rr.clean(f, 60)}`' for f in failed) or 'unknown jobs'}. "
+        "It contains the Renovate commits plus one fix commit. Review before merging; "
+        f"merging it supersedes #{n}. Never auto-approved.\n"
+    )
     if dry_run:
-        print(f"#{n} dry run, would commit:\n{message}\n{patch}")
+        print(f"#{n} dry run, would open {title!r}:\n{message}\n{patch}")
         return "success", "dry run"
-    branch = str((pr.get("head") or {}).get("ref") or "")
-    res = commit_fix(api, n, branch, head_sha, contents, new, message)
+    res, opened = commit_fix(api, pr, head_sha, contents, new, message, title, body)
     sha = str((res.get("commit") or {}).get("sha") or "")
     verified = (res.get("verification") or {}).get("verified") is True
-    print(f"#{n} committed {sha[:12]} to {rr.clean(branch, 100)} verified={verified}")
+    number = int(opened.get("number") or 0)
+    print(f"#{n} committed {sha[:12]} verified={verified}, opened #{number}")
     if not verified:
-        return "warning", f"fix-up committed {sha[:12]} but it is not signed"
-    return "success", f"fix-up committed {sha[:12]}"
+        return "warning", f"fix-up PR #{number} has an unsigned commit {sha[:12]}"
+    return "success", f"fix-up PR #{number}"
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Commit a model fix-up to failing medium/high Renovate PRs.")
+    ap = argparse.ArgumentParser(description="Open model fix-up PRs for failing medium/high Renovate PRs.")
     ap.add_argument("--pr", default="", help="only this PR number")
     ap.add_argument("--dry-run", action="store_true", help="print the patch, write nothing")
     ap.add_argument("--token-file", default="", help="Gitea token file (default: GITEA_TOKEN_FIXUP)")
@@ -515,6 +545,7 @@ def main(argv: list[str] | None = None) -> int:
         prs = [api.call("GET", f"/pulls/{int(args.pr)}")]
     else:
         prs = api.pages("/pulls?state=open")
+    fixups = open_fixups(prs)
     done = 0
     for pr in prs:
         if done >= max_prs():
@@ -522,7 +553,7 @@ def main(argv: list[str] | None = None) -> int:
         if not rr.is_renovate_pr(pr):
             continue
         try:
-            done += attempt(api, pr, repo, args.dry_run)
+            done += attempt(api, pr, repo, args.dry_run, fixups)
         except Exception as exc:  # one bad PR must not stop the sweep
             print(f"#{rr.clean(pr.get('number'), 10)} error: {type(exc).__name__}: {rr.clean(str(exc), 160)}",
                   file=sys.stderr)
