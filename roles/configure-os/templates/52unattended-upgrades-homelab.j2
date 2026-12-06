@@ -1,0 +1,37 @@
+// {{ ansible_managed }}
+// Loaded after 50unattended-upgrades. Package-Blacklist and Automatic-Reboot
+// here add to or override that file. Allowed-Origins is left to 50: Ubuntu
+// security, ESM Apps, ESM Infra, and the release pocket.
+//
+// The release pocket (${distro_id}:${distro_codename}) stays. Ubuntu's own
+// comment in 50unattended-upgrades explains why: security updates can pull
+// new dependencies that exist only there (for example chromium). The
+// release pocket does not receive post-release version bumps; those go to
+// -updates or -security. -updates stays commented out in 50, so this is
+// security updates only.
+//
+// Package-Blacklist is matched with Python re.match (start-anchored, not
+// end-anchored) in unattended-upgrades 2.9. Prefixes have no $ so they
+// match any suffix. Exact runtime package names use $ so cri-o does not
+// match a longer name.
+
+Unattended-Upgrade::Package-Blacklist {
+        "nvidia-";
+        "libnvidia-";
+        "linux-modules-nvidia-";
+        "linux-objects-nvidia-";
+        "linux-signatures-nvidia-";
+        "linux-restricted-modules-";
+        "xserver-xorg-video-nvidia-";
+        "linux-image-";
+        "linux-headers-";
+        "linux-modules-";
+        "linux-generic";
+        "cri-o$";
+        "kubelet$";
+        "kubeadm$";
+        "kubectl$";
+        "cri-tools$";
+};
+
+Unattended-Upgrade::Automatic-Reboot "false";

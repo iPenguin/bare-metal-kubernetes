@@ -3,12 +3,70 @@
 - name: Configure OS networking
   include_tasks: networking.yaml
 
-- name: Disable unattended upgrades
-  ansible.builtin.systemd:
+# The unattended-upgrades.service unit is only the shutdown hook.
+# Daily installs come from apt-daily-upgrade.timer; leaving that timer
+# enabled while only stopping the service did not turn upgrades off.
+- name: Install unattended-upgrades
+  ansible.builtin.apt:
     name: unattended-upgrades
-    enabled: false
-    state: stopped
+    state: present
 
+- name: Enable daily unattended upgrades
+  ansible.builtin.template:
+    src: 20auto-upgrades.j2
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install unattended-upgrades package blacklist and reboot policy
+  ansible.builtin.template:
+    src: 52unattended-upgrades-homelab.j2
+    dest: /etc/apt/apt.conf.d/52unattended-upgrades-homelab
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Create apt timer drop-in directories
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - apt-daily.timer
+    - apt-daily-upgrade.timer
+
+- name: Pin apt timer schedules on every node
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - src: apt-daily.timer-homelab.conf.j2
+      dest: /etc/systemd/system/apt-daily.timer.d/homelab.conf
+    - src: apt-daily-upgrade.timer-homelab.conf.j2
+      dest: /etc/systemd/system/apt-daily-upgrade.timer.d/homelab.conf
+  notify: Reload systemd and restart apt timers
+
+- name: Apply apt timer drop-ins
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable unattended-upgrades service and apt timers
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - unattended-upgrades.service
+    - apt-daily.timer
+    - apt-daily-upgrade.timer
+
+# Still upgrades kernel, NVIDIA, and runtime packages; those are only
+# excluded from unattended-upgrades. Drain and reboot afterwards.
 - name: Update all packages
   ansible.builtin.package:
     name: "*"
