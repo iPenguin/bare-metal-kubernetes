@@ -389,8 +389,12 @@ that overflow check is unproven until the canary. The timeout is 120s
 (`REVIEWER_TIMEOUT_SECONDS`); a 7.7k-token review took 25s on the 3060.
 **Model ratings (shadow week, display only).** The same call rates each
 component (up to 10, named by the approver) `Low`, `Medium` or `High` in the
-structured `components` array (`name`, `risk`, `why`). The rating is taken only
-from `risk`, only when it is exactly one of those three and the name is one the
+structured `components` array (`name`, `risk`, `why`). Names and version
+tokens are reduced to `[A-Za-z0-9._/@+-]` (no spaces or colons) and the list
+sits inside the untrusted marker block with the diff; the model is told they
+are data, not instructions. The rating is taken only
+from `risk`, only when it is exactly one of those three and the name (after
+the same normalization) is one the
 approver asked about; anything else (missing, other value, free text such as
 `Risk: Low` in the stance) is shown as `unknown`. A partial review raises
 `Low` to `Medium`. The `Model` column shows the rating and a short `why`

@@ -169,6 +169,9 @@ KNOWN_TARGETS = ("argo-apps/", VERSIONS_FILE, "requirements.txt", "requirements.
 
 UPDATE_LEVEL = {"major": HIGH, "minor": MEDIUM, "patch": LOW, "digest": LOW, "pindigest": LOW}
 UNSAFE = re.compile(r"[^A-Za-z0-9 ()_./:+=@~-]")
+# Names and versions sent to the model: no spaces or colons, so they cannot
+# read as instructions. Keep this identical to the reviewer copy.
+COMPONENT_TOKEN = re.compile(r"[^A-Za-z0-9._/@+-]")
 # Word joiner: invisible, but breaks Gitea's @mention, URL and email linking.
 WJ = "\u2060"
 LINKY = re.compile(r"(@|://|(?i:www)\.)")
@@ -178,6 +181,11 @@ SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 def clean(text: str, limit: int = 80) -> str:
     """PR-supplied text reduced to inert characters for logs and comments."""
     return UNSAFE.sub("", str(text))[:limit]
+
+
+def component_token(text: str, limit: int = 60) -> str:
+    """A name or version token safe to place in the model prompt."""
+    return COMPONENT_TOKEN.sub("", str(text))[:limit]
 
 
 def inert(text: str) -> str:
@@ -993,14 +1001,15 @@ MAX_COMPONENTS = 10
 
 
 def component_request(rating: Rating) -> list[dict]:
-    """Components sent to the reviewer: cleaned names, deduplicated, capped."""
+    """Components sent to the reviewer: tokenized names, deduplicated, capped."""
     out: list[dict] = []
     for dep, _, _ in rating.deps:
-        name = clean(dep.name, 60)
+        name = component_token(dep.name, 60)
         if not name or any(c["name"] == name for c in out):
             continue
-        change = f"{dep.old} to {dep.new} ({dep.update})" if dep.old or dep.new else dep.update
-        out.append({"name": name, "change": clean(change, 100)})
+        parts = [component_token(dep.old, 40), component_token(dep.new, 40),
+                 component_token(dep.update, 20)]
+        out.append({"name": name, "change": "/".join(p for p in parts if p)[:100]})
     return out[:MAX_COMPONENTS]
 
 
@@ -1020,8 +1029,8 @@ def model_ratings(result: dict, names: list[str]) -> dict[str, tuple[str, str]]:
         name, risk = item.get("name"), item.get("risk")
         if not isinstance(name, str) or not isinstance(risk, str):
             continue
-        name = name.strip()
-        if name not in names or risk not in RISKS:
+        name = component_token(name, 60)
+        if not name or name not in names or risk not in RISKS:
             continue
         why = clean(item.get("why") or "", 80)
         why = "" if looks_like_secret(why) else inert(redact_approval_phrases(why))
@@ -1070,7 +1079,7 @@ def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], com
     ]
     for dep, dep_level, why in rating.deps:
         change = f"`{dep.old}` → `{dep.new}` ({dep.update})" if dep.old or dep.new else dep.update
-        risk, note = model.get(clean(dep.name, 60), ("unknown", ""))
+        risk, note = model.get(component_token(dep.name, 60), ("unknown", ""))
         shown = f"{risk}: {note}" if note else risk
         lines.append(f"| `{cell(dep.name)}` | {cell(change)} | {LEVELS[dep_level].title()} | {cell(shown)} | {cell(why)} |")
     if not rating.deps:
