@@ -1,0 +1,111 @@
+---
+# Fix-up for medium and high Renovate PRs whose pr-checks failed (see
+# docs/apps.md, Renovate fix-up). Shipped suspended. Unsuspend only after
+# svc_fixup, its EditBots membership and the OpenBao token are in place.
+# Kill switch: suspend: true in git, or FIXUP_MODE=off.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: renovate-fixup
+  labels:
+    app.kubernetes.io/name: renovate-fixup
+spec:
+  schedule: "7-59/15 * * * *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # Above FIXUP_TIMEOUT_SECONDS plus a review queued ahead on Ollama.
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: renovate-fixup
+        spec:
+          serviceAccountName: renovate-fixup
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: renovate-fixup
+              # Same image as the approver; it ships git for `git apply --check`.
+              image: docker.io/library/python:3.12.16-trixie@sha256:9dd21fafb95870b99f9faa703a947d08feeb673048ad556e92ce503d0c086a95
+              imagePullPolicy: IfNotPresent
+              command:
+                - /usr/local/bin/python3
+                - /scripts/renovate_fixup.py
+              env:
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+                - name: PYTHONUNBUFFERED
+                  value: "1"
+                - name: HOME
+                  value: /tmp
+                - name: TMPDIR
+                  value: /tmp
+                - name: FIXUP_MODE
+                  value: fix
+                - name: FIXUP_MAX_PRS
+                  value: "1"
+                - name: FIXUP_TIMEOUT_SECONDS
+                  value: "300"
+                # Same tag as models.pull in ai/open-webui-values.yaml.
+                - name: OLLAMA_MODEL
+                  value: qwen2.5-coder:14b
+                - name: GITHUB_SERVER_URL
+                  value: https://git.clt.milco.casa
+                - name: GITHUB_REPOSITORY
+                  value: homelab/bare-metal-kubernetes
+                - name: GITEA_TOKEN_FIXUP
+                  valueFrom:
+                    secretKeyRef:
+                      name: fixup-gitea-token
+                      key: token
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                privileged: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 65534
+                runAsGroup: 65534
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: script
+                  mountPath: /scripts
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            # renovate_fixup.py imports the approver's rubric and Gitea client
+            # and the reviewer's Ollama client.
+            - name: script
+              projected:
+                sources:
+                  - configMap:
+                      name: renovate-fixup-script
+                  - configMap:
+                      name: renovate-review-script
+                  - configMap:
+                      name: renovate-reviewer-script
+            - name: tmp
+              emptyDir:
+                sizeLimit: 32Mi

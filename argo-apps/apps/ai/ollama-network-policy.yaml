@@ -1,7 +1,8 @@
 ---
 # Ollama (bundled in the open-webui release). Ingress on 11434 from the PR reviewer
 # (POST /api/chat and /api/generate only; Cilium L7 is on: enable-l7-proxy=true and
-# envoy.enabled) and from Open WebUI (full access on the port). Egress is cluster DNS
+# envoy.enabled), the Renovate fix-up job (POST /api/chat only) and from Open WebUI
+# (full access on the port). Egress is cluster DNS
 # plus HTTPS to the Ollama registry and the one Cloudflare R2 host it redirects model
 # blobs to (dd20...cloudflarestorage.com, checked 2026-12-05; if a pull fails with a
 # connect timeout, the redirect host changed).
@@ -29,6 +30,18 @@ spec:
             http:
               - method: POST
                 path: "/api/(chat|generate)"
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: renovate-approver
+            app.kubernetes.io/name: renovate-fixup
+      toPorts:
+        - ports:
+            - port: "11434"
+              protocol: TCP
+          rules:
+            http:
+              - method: POST
+                path: "/api/chat"
     - fromEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: ai

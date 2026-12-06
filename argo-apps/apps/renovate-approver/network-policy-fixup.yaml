@@ -1,0 +1,42 @@
+---
+# Fix-up job: no ingress. Egress is cluster DNS, HTTPS to Gitea
+# (git.clt.milco.casa via Traefik on 8443) and Ollama in `ai` (whose own
+# policy limits this caller to POST /api/chat).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: renovate-fixup
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: renovate-fixup
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: traefik
+            app.kubernetes.io/name: traefik
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ai
+            app.kubernetes.io/component: open-webui-ollama
+      toPorts:
+        - ports:
+            - port: "11434"
+              protocol: TCP

@@ -64,8 +64,8 @@
 - Bundled in the Open WebUI release (`ai-applications-ollama`, Service `:11434`,
   ClusterIP, IPv4 only). It serves `qwen2.5-coder:14b` for the PR reviewer and
   Open WebUI. No Ingress; the CiliumNetworkPolicy `ollama` allows 11434 from
-  Open WebUI in full, and from `renovate-reviewer` only as POST `/api/chat` and
-  `/api/generate` (Cilium L7).
+  Open WebUI in full, from `renovate-reviewer` only as POST `/api/chat` and
+  `/api/generate`, and from `renovate-fixup` only as POST `/api/chat` (Cilium L7).
 - One model resident (`OLLAMA_KEEP_ALIVE=-1`, one parallel request). Callers must
   not send their own `keep_alive`, or they unload it.
 - The model comes from `models.pull` at pod start (about 9 GB, a few minutes on
@@ -538,6 +538,52 @@ The exact CLI model id, whether `agent update` can be disabled, whether
 the CLI permission deny actually blocks procfs reads, Cilium `toFQDNs`
 wildcard behaviour here, and how a headless run maps onto the weekly
 Cursor-model pool are unverified.
+
+### Renovate fix-up
+
+CronJob `renovate-fixup` (same namespace, every 15 minutes at :07, shipped
+`suspend: true`) runs `scripts/renovate_fixup.py` in the approver's
+digest-pinned `python` image. It imports the approver's rubric and Gitea
+client and the reviewer's Ollama client from their ConfigMaps (projected
+volume), and holds only `svc_fixup`'s token from OpenBao
+`kv/apps/renovate-approver/fixup-gitea-token`, key `token`, as
+`GITEA_TOKEN_FIXUP`.
+
+- Eligible: an open, non-draft `svc_renovate` PR from a `renovate/*` branch of
+  this repo into master, no `bot/skip` label, rated medium or high, every
+  commit authored and committed by `svc_renovate`, the newest pr-checks run
+  on the head SHA finished as a failure, and no `renovate-fixup` commit
+  status on that SHA. At most `FIXUP_MAX_PRS` (1) per run, one attempt per
+  head SHA: it posts `renovate-fixup` `pending` first, then `success` or
+  `warning` with the reason. The status is not a required check.
+- Model call: one `POST /api/chat` (`qwen2.5-coder:14b`, `num_ctx` 12288,
+  `num_predict` 1024, JSON-schema `format` with `diff` and `summary`, no
+  `keep_alive`, 300s timeout). Up to 5 touched files (12,000 characters
+  each, 14,000 total), the PR diff cut to 6,000 characters and the last 80
+  lines of up to 3 failed job logs (6,000 characters) go in as untrusted data
+  between per-request nonce markers. A `done_reason` other than `stop`, or a
+  prompt token count that leaves no room for the answer (or none), is no fix.
+- Patch checks, all fail closed: a unified diff of at most 8,000 characters
+  and `FIXUP_MAX_LINES` (40) changed lines, only file headers and hunks (no
+  create, delete, rename, mode or binary), only files the PR touches and that
+  were sent, never a path the approver rates high (`.gitea/`, `scripts/`,
+  `renovate.json`, lint configs, bootstrap, appsets, the approver itself),
+  no added line with `://` or that looks like a secret, every line the update
+  added is kept, and `git apply --check` passes in a scratch tree.
+- Commit: re-reads the PR head and stops if it moved, then commits the new
+  file contents to the Renovate branch with the Gitea contents API (blob SHAs
+  pinned), so Gitea signs it. An unverified signature is reported as
+  `warning`. CI reruns on the new head. The extra commit makes the PR
+  unapprovable for `svc_approver` (every commit must be `svc_renovate`'s), so
+  an owner reviews and merges it. Renovate treats a branch with another author's
+  commit as modified and stops rebasing it.
+- Kill switch: `suspend: true` in git, or `FIXUP_MODE=off` on the CronJob.
+- Account: Gitea bot user `svc_fixup` in team EditBots (write on this repo),
+  not in Approvers or Owners and not on any merge or push whitelist; token
+  scope `write:repository` only.
+- Local dry run (prints the patch, writes nothing; needs Ollama on
+  `OLLAMA_URL`, for example a port-forward):
+  `OLLAMA_URL=http://127.0.0.1:11434 python3 scripts/renovate_fixup.py --dry-run --pr <n> --token-file <read-only token file>`.
 
 ## Test apps
 
