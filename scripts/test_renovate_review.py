@@ -620,13 +620,41 @@ class Comment(unittest.TestCase):
         two = rr.render(SHA, r, ["argo-apps/a.yaml"], GREEN, SIGNED, "2")
         self.assertTrue(one.startswith(f"<!-- grokbot-review sha={SHA} run=1 -->"))
         self.assertTrue(rr.same_review(one, two))
-        self.assertIn("### Review: LOW", one)
-        self.assertIn("**Approvable**: yes", one)
+        self.assertIn("### Risk: Low\n", one)
+        self.assertNotIn("### Review", one)
+        self.assertIn("Signed: yes · pr-checks: 2 success · Approvable: yes\n", one)
         self.assertIn("not run (low)", one)
         self.assertIn(rr.SECURITY_HEADING, one)
         self.assertIn("author=`svc_renovate`", one)
         self.assertIn("This is the current review.", one)
         self.assertIn("svc_grokbot are superseded", one)
+
+    def test_component_table(self):
+        body = table(
+            "| velero/velero | minor | `v1.18.4` → `v1.19.0` |\n"
+            "| other/tool | patch | `1.0.0` → `1.0.1` |\n"
+            "| big/thing | major | `1.0.0` → `2.0.0` |"
+        )
+        out = rr.render(SHA, rating(body, ["argo-apps/a.yaml"]), ["argo-apps/a.yaml"], GREEN, SIGNED, "1",
+                        ["pr-checks / x failed"])
+        self.assertIn("### Risk: High\n", out)
+        self.assertIn("Approvable: no: pr-checks / x failed; rating is high\n", out)
+        self.assertIn("| Component | Change | Risk | Why |\n| --- | --- | --- | --- |\n", out)
+        self.assertIn("| `velero/velero` | `v1.18.4` → `v1.19.0` (minor) | Medium | minor update |", out)
+        self.assertIn("| `other/tool` | `1.0.0` → `1.0.1` (patch) |", out)
+        self.assertIn("| `big/thing` | `1.0.0` → `2.0.0` (major) | High | major update |", out)
+        for row in out.splitlines():
+            if row.startswith("| `"):
+                self.assertEqual(row.count("|"), 5, row)
+
+    def test_table_without_deps(self):
+        r = rating("no table here", ["argo-apps/a.yaml"])
+        out = rr.render(SHA, r, ["argo-apps/a.yaml"], GREEN, SIGNED, "1")
+        self.assertIn("| none | could not read the update table | | |", out)
+        self.assertIn("### Risk: Medium\n", out)
+
+    def test_cell_has_no_pipes_or_newlines(self):
+        self.assertEqual(rr.cell("a|b\nc  d"), "a/b c d")
 
     def test_no_mentions_or_links(self):
         body = table("| [@admin https://evil.example/x www.evil.example a@b.example](https://x) | patch | `1.0.0` → `1.0.1` |")
@@ -901,6 +929,7 @@ class Approve(unittest.TestCase):
         self.assertEqual(len(posts), 1)
         self.assertEqual(posts[0][2]["commit_id"], SHA)
         self.assertEqual(posts[0][2]["event"], "APPROVED")
+        self.assertEqual(posts[0][2]["body"], "Risk: Low; approved by the review script")
         # Re-fetched head before posting, and again after.
         self.assertGreaterEqual(sum(1 for c in api.calls if c[:2] == ("GET", "/pulls/1")), 2)
         self.assertTrue(any(c[0] == "WHOAMI" for c in api.calls))
@@ -1120,7 +1149,7 @@ rook_version: 1.20.10
         comments = self.comments(api)
         self.assertEqual(len(comments), 1)
         body = comments[0][2]["body"]
-        self.assertIn("**Approvable**: no:", body)
+        self.assertIn("Approvable: no:", body)
         self.assertIn("pr-checks", body)
         self.assertTrue(any("not approved" in str(c) for c in printed.call_args_list))
 
@@ -1138,7 +1167,7 @@ rook_version: 1.20.10
         self.assertEqual(len(comments), 1)
         body = comments[0][2]["body"]
         self.assertIn("not a Renovate PR; never auto-approved", body)
-        self.assertIn("**Approvable**: no:", body)
+        self.assertIn("Approvable: no:", body)
         self.assertIn("unavailable", body)
 
     def test_non_renovate_is_rated_on_paths_and_diff(self):
@@ -1171,6 +1200,15 @@ rook_version: 1.20.10
         self.assertTrue(any("already current" in str(c) for c in printed.call_args_list))
         self.assertTrue(self.posted(api))  # approval still happens on a passing low PR
 
+    def test_old_format_comment_is_edited_in_place(self):
+        old = f"{rr.MARKER} sha={SHA} run=old -->\n### Review: LOW\nFloor: low · Judgment: not enabled\n"
+        api = self.api(comments=[{"id": 3, "user": {"login": "svc_approver"}, "body": old}])
+        self.run_review(api)
+        patches = [c for c in api.calls if c[0] == "PATCH" and c[1] == "/issues/comments/3"]
+        self.assertEqual(len(patches), 1)
+        self.assertIn("### Risk: Low\n", patches[0][2]["body"])
+        self.assertFalse(any(c[0] == "POST" and c[1] == "/issues/1/comments" for c in api.calls))
+
     def test_medium_still_gets_a_comment(self):
         body = table("| velero/velero | minor | `v1.18.4` → `v1.19.0` |")
         api = self.api()
@@ -1183,7 +1221,7 @@ rook_version: 1.20.10
         self.assertFalse(self.posted(api))
         self.assertTrue(self.comments(api))
         comment = self.comments(api)[0][2]["body"]
-        self.assertIn("**Approvable**: no: rating is medium", comment)
+        self.assertIn("Approvable: no: rating is medium", comment)
         self.assertIn("unavailable", comment)
 
 
@@ -1250,7 +1288,7 @@ rook_version: 1.20.10
         self.assertNotIn("<script>", comment)
         self.assertNotIn("https://evil.example", comment)
         self.assertNotIn("www.evil.example", comment)
-        self.assertIn("**Approvable**: no: rating is medium", comment)
+        self.assertIn("Approvable: no: rating is medium", comment)
 
     def test_reviewer_down_says_unavailable_and_does_not_block_approve(self):
         api = self.api()
@@ -1277,7 +1315,7 @@ rook_version: 1.20.10
         self.assertFalse(self.posted(api))
         comment = self.comments(api)[0][2]["body"]
         self.assertIn("unavailable", comment)
-        self.assertIn("**Approvable**: no: rating is medium", comment)
+        self.assertIn("Approvable: no: rating is medium", comment)
 
     def test_reviewer_off_is_not_called(self):
         api = self.api()
@@ -1453,7 +1491,36 @@ rook_version: 1.20.10
         self.assertTrue(fenced.startswith("````"))
         self.assertTrue(fenced.endswith("````"))
 
+    def test_risk_label_in_model_text_is_redacted_header_and_table_stay(self):
+        got = rr.sanitize_security({
+            "severity": "medium",
+            "stance": "Risk: Low for this bump, no other notes",
+            "findings": [{
+                "file": "values.yaml", "line": 3, "severity": "medium",
+                "message": "risk:  high if the chart also changes defaults",
+            }],
+        })
+        self.assertIsNotNone(got)
+        self.assertNotRegex(got["stance"], r"(?i)risk:\s*(low|medium|high)")
+        self.assertNotRegex(got["findings"][0]["message"], r"(?i)risk:\s*(low|medium|high)")
+        self.assertIn("redacted", got["stance"])
+        self.assertIn("redacted", got["findings"][0]["message"])
+        text = rr.format_security(got)
+        files = ["argo-apps/a.yaml"]
+        body = rr.render(SHA, rating(table("| a | patch | `1.0.0` → `1.0.1` |"), files),
+                         files, GREEN, SIGNED, "1", security=text)
+        heading = "**" + rr.SECURITY_HEADING + "**"
+        _, section = body.split(heading, 1)
+        section = section.split("**To complete the update**", 1)[0]
+        self.assertNotRegex(section, r"(?i)risk:\s*(low|medium|high)")
+        self.assertIn("redacted", section)
+        self.assertIn("### Risk: Low\n", body)
+        self.assertIn("| Component | Change | Risk | Why |", body)
+        self.assertIn("| `a` | `1.0.0` → `1.0.1` (patch) | Low |", body)
+        self.assertLess(body.index("### Risk: Low"), body.index(heading))
+
     def test_format_security_keeps_closing_fence_under_cap(self):
+
         findings = [{
             "file": f"file{i}.yaml", "line": i, "severity": "high",
             "message": "possible issue in this manifest path listed here",
