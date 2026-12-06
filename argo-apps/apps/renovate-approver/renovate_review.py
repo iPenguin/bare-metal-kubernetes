@@ -978,35 +978,47 @@ def security_review_line(level: int, review: str | None = None) -> str:
     return "not run (low)" if level == LOW else "unavailable"
 
 
+APPROVAL_BODY = "Risk: Low; approved by the review script"
+
+
+def cell(text: str) -> str:
+    """One table cell: no pipes or line breaks."""
+    return " ".join(str(text).replace("|", "/").split())
+
+
+def checks_summary(statuses: list[dict]) -> str:
+    counts: dict[str, int] = {}
+    for s in statuses:
+        if fnmatch.fnmatchcase(s.get("context", ""), REQUIRED_CHECKS):
+            state = clean(s.get("status"), 20) or "unknown"
+            counts[state] = counts.get(state, 0) + 1
+    return ", ".join(f"{n} {state}" for state, n in sorted(counts.items())) or "none"
+
+
 def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], commits: list[dict], run_id: str,
            problems: list[str] | None = None, renovate: bool = True, security: str | None = None) -> str:
-    checks = ", ".join(
-        f"`{clean(s.get('context', ''), 120)}` {clean(s.get('status'), 20)}"
-        for s in statuses if fnmatch.fnmatchcase(s.get("context", ""), REQUIRED_CHECKS)
-    ) or "none"
     verified = [((c.get("commit") or {}).get("verification") or {}).get("verified") for c in commits]
     signed = "yes" if verified and all(verified) else "no"
-    level = LEVELS[rating.level]
     marker = f"{MARKER} sha={clean(sha, 64)} run={clean(run_id, 20)} -->"
     lines = [
-        f"### Review: {level.upper()}",
-        f"Floor: {level} · Judgment: not enabled · Checks: {checks} · Signed: {signed}",
+        f"### Risk: {LEVELS[rating.level].title()}",
+        f"Signed: {signed} · pr-checks: {checks_summary(statuses)} · "
+        f"Approvable: {approvable_line(problems or [], renovate, rating.level)}",
         "",
-        "**What changes**",
+        "| Component | Change | Risk | Why |",
+        "| --- | --- | --- | --- |",
     ]
     for dep, dep_level, why in rating.deps:
-        change = f" `{dep.old}` → `{dep.new}`" if dep.old or dep.new else ""
-        lines.append(f"- `{dep.name}`{change} ({dep.update}): {LEVELS[dep_level]}, {why}")
+        change = f"`{dep.old}` → `{dep.new}` ({dep.update})" if dep.old or dep.new else dep.update
+        lines.append(f"| `{cell(dep.name)}` | {cell(change)} | {LEVELS[dep_level].title()} | {cell(why)} |")
     if not rating.deps:
-        lines.append("- no update table" if not renovate else "- could not read the update table")
+        lines.append("| none | no update table | | |" if not renovate else "| none | could not read the update table | | |")
     if rating.reasons:
-        lines += ["", "**Floor reasons**"] + [f"- {x}" for x in rating.reasons]
+        lines += ["", "**Other reasons**"] + [f"- {x}" for x in rating.reasons]
     lines += [
         "",
         "**Commits**",
         *commit_lines(commits),
-        "",
-        f"**Approvable**: {approvable_line(problems or [], renovate, rating.level)}",
         "",
         "**" + SECURITY_HEADING + "**",
         security_review_line(rating.level, security),
@@ -1254,7 +1266,7 @@ def maybe_approve(api: Gitea, number: int, head_sha: str, rating: Rating,
     posted = api.call("POST", f"/pulls/{number}/reviews", {
         "commit_id": head_sha,
         "event": "APPROVED",
-        "body": "Low risk; approved by the review script.",
+        "body": APPROVAL_BODY,
     }) or {}
     rid = posted.get("id")
     try:
