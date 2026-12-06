@@ -190,14 +190,14 @@ with a read-only root filesystem (`/tmp`, `/var/logs`, `/var/run` are
 chart emptyDirs), RuntimeDefault seccomp and no service account token.
 `network-policy.yaml` allows ingress from Traefik on 8080 and egress to
 cluster DNS only; when adding items with `statusCheck`, add the matching egress
-rule in the same change. `statusCheck` is off until auth sits in front of the
-dashboard. The Ingress is behind the `dashy-oauth2-proxy` forwardAuth
+rule in the same change. The seed leaves `statusCheck` off; it can be turned
+on in the UI now that auth sits in front of the dashboard. The Ingress is
+behind the `dashy-oauth2-proxy` forwardAuth
 Middleware (`middleware.yaml`, see oauth2-proxy below), so the dashboard needs a
 Keycloak login. Dashy's `/config-manager/save` has no server-side auth, and
 `appConfig.auth` is client-side only, so anyone oauth2-proxy admits (LLDAP
 group `app-oauth2-proxy-users`) can rewrite the live config. That group is the
-only write control; keep it to trusted users. `statusCheck` can be enabled
-once that is live.
+only write control; keep it to trusted users.
 
 The Service is `PreferDualStack`. `HOST` is `::` so the Node server accepts
 IPv4 and IPv6; `0.0.0.0` is IPv4-only, and Traefik returns 502 when it hits
