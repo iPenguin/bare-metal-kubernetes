@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reviewer HTTP service: local Ollama model (or Cursor CLI), no Gitea credentials.
+"""Reviewer HTTP service: local Ollama model, no Gitea credentials.
 
 POST /review starts a background review and returns 202.
 GET /result?sha=<head>&diff_hash=<hex> returns the cached result.
@@ -8,22 +8,18 @@ the approver sanitizes again and never uses it for approval.
 """
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import os
 import re
 import secrets
-import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 LISTEN_HOST = os.environ.get("REVIEWER_BIND", "0.0.0.0")
@@ -35,13 +31,10 @@ MAX_JOBS = 200
 MAX_QUEUE = 50
 SOCKET_TIMEOUT = 10
 # Measured on the 3060: a 7.7k-token prompt and 420 tokens out took 25s.
-# The Cursor backend needs about 240.
 REVIEW_TIMEOUT = int(os.environ.get("REVIEWER_TIMEOUT_SECONDS", "120") or "120")
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 HEX16 = re.compile(r"[0-9a-f]{16,64}")
 SEVERITIES = ("info", "low", "medium", "high", "critical")
-# REVIEWER_BACKEND=ollama (default) calls the local model; cursor runs the
-# CLI below and stays only until the Ollama reviewer has passed a canary.
 OLLAMA_URL = (os.environ.get("OLLAMA_URL") or "http://ai-applications-ollama.ai.svc.cluster.local:11434").rstrip("/")
 DEFAULT_OLLAMA_MODEL = "qwen2.5-coder:14b"
 # Must stay at or below the server's OLLAMA_CONTEXT_LENGTH (12288).
@@ -67,15 +60,6 @@ APPROVAL_PHRASE = re.compile(
     r"(?i)(approvable|approves|approval|safe[- ]to[- ]merge|ok[- ]to[- ]merge|"
     r"approved|approve|lgtm|no[- ]issues)"
 )
-# Default slug is the product name from cursor.com/docs/account/pricing.
-# The exact CLI id is unverified until `agent models` is run with the key.
-DEFAULT_MODEL = "grok-4.5"
-AGENT = os.environ.get("CURSOR_AGENT_BIN", "agent")
-KEY_WINDOW = 8
-# Documented Cursor API key prefix is crsr_ (cursor.com/docs/api).
-# Compared after non-alphanumerics are stripped, so the underscore is gone.
-KEY_PREFIXES = ("crsr",)
-
 _lock = threading.Lock()
 # sha -> {diff_hash, status, result, error}; insertion order is used to
 # evict the oldest finished job when the store is at cap.
@@ -99,14 +83,6 @@ def diff_hash(diff: str) -> str:
 def mode() -> str:
     raw = (os.environ.get("REVIEWER_MODE") or os.environ.get("GROKFIX_MODE") or "review").strip().lower()
     return raw or "review"
-
-
-def backend() -> str:
-    return (os.environ.get("REVIEWER_BACKEND") or "ollama").strip().lower() or "ollama"
-
-
-def has_key() -> bool:
-    return bool((os.environ.get("CURSOR_API_KEY") or "").strip())
 
 
 def valid_request(body: dict) -> tuple[dict | None, str]:
@@ -145,7 +121,7 @@ def valid_request(body: dict) -> tuple[dict | None, str]:
 
 
 def parse_agent_output(raw: str) -> dict | None:
-    """Pull a schema-shaped object out of Cursor CLI --output-format json."""
+    """Pull a schema-shaped review object from model JSON output."""
     text = (raw or "").strip()
     if not text:
         return None
@@ -240,297 +216,6 @@ def extract_review(obj: object) -> dict | None:
 def worse_severity(a: str, b: str) -> str:
     rank = {name: i for i, name in enumerate(SEVERITIES)}
     return a if rank.get(a, -1) >= rank.get(b, -1) else b
-
-
-def write_workspace(root: Path, req: dict, home: Path | None = None) -> None:
-    (root / "pr-diff.txt").write_text(req["diff"][:MAX_DIFF], encoding="utf-8")
-    (root / "paths.txt").write_text("\n".join(req["files"]), encoding="utf-8")
-    (root / "rating.txt").write_text(
-        req["rating"] + "\n" + "\n".join(req["reasons"]), encoding="utf-8"
-    )
-    rubric = root / ".cursor"
-    rubric.mkdir(parents=True, exist_ok=True)
-    # Project-level cli.json can only hold permissions (official CLI docs).
-    (rubric / "cli.json").write_text(cli_config(root, home=home), encoding="utf-8")
-    # Changelog v2026.10.17: Grep/Glob honor .cursorignore outside the workspace.
-    (root / ".cursorignore").write_text(cursor_ignore_text(), encoding="utf-8")
-    (root / "RUBRIC.md").write_text(
-        "Review this pull request for security issues only.\n"
-        "Reason from the diff and path list. Do not assume missing\n"
-        "release notes. Reply with a single JSON object:\n"
-        '{"severity":"low|medium|high|critical|info","findings":'
-        '[{"file":"path","line":0,"severity":"low","message":"..."}],'
-        '"stance":"short summary"}.\n'
-        "No markdown, no extra keys, no shell, no network.\n",
-        encoding="utf-8",
-    )
-
-
-ALLOWED_READS = ("RUBRIC.md", "paths.txt", "rating.txt", "pr-diff.txt")
-# Official CLI docs list only Read, Write, Shell, WebFetch, and Mcp
-# tokens (no Grep() or Glob()). Changelog v2026.10.17: Grep and Glob
-# honor Read deny rules and .cursorignore for files outside the
-# workspace. Deny wins. Absolute paths target files outside the
-# workspace. Do not deny /** or /tmp/**: the job dir is under /tmp.
-# **/... plus explicit /proc/self, /proc/thread-self, /dev/fd, and
-# /dev/stdin cover relative traversal and canary probes that /proc/**
-# or /dev/** alone might miss.
-DENIED_READS = (
-    "/proc/**", "/sys/**", "/etc/**", "/work/**", "/scripts/**", "/config/**",
-    "/run/**", "/var/run/**", "/root/**", "/usr/**", "/opt/**",
-    "/var/**", "/dev/**", "/boot/**", "/lib/**", "/lib64/**",
-    "/proc", "/proc/self/**", "/proc/thread-self/**", "/proc/1/**",
-    "/dev", "/dev/fd/**", "/dev/stdin", "/dev/stdout", "/dev/stderr",
-    "**/proc/**", "**/sys/**", "**/dev/**", "**/etc/**",
-    "**/proc/self/**", "**/proc/thread-self/**", "**/dev/fd/**",
-    "**/dev/stdin",
-)
-# The typographic /hom[e]/ path is built at runtime so the repo hook
-# that forbids that prefix does not fire on this file.
-
-CURSOR_IGNORE_ROOTS = (
-    "/proc", "/sys", "/dev", "/etc", "/work", "/run", "/var",
-    "/root", "/usr", "/opt", "/boot", "/lib", "/lib64",
-    "/scripts", "/config",
-)
-
-
-def allow_reads(workspace: Path | None = None) -> list[str]:
-    tokens = [f"Read({name})" for name in ALLOWED_READS]
-    if workspace is not None:
-        root = workspace.resolve()
-        tokens += [f"Read({root / name})" for name in ALLOWED_READS]
-    return tokens
-
-
-def deny_reads(home: Path | None = None) -> list[str]:
-    typographic = "/" + "home" + "/**"
-    typographic_rel = "**/" + "home" + "/**"
-    paths: list[str] = [*DENIED_READS, typographic, typographic_rel]
-    if home is not None:
-        paths.append(str(Path(home).resolve()) + "/**")
-    return [f"Read({p})" for p in paths]
-
-
-def cursor_ignore_text() -> str:
-    roots = [*CURSOR_IGNORE_ROOTS, "/" + "home"]
-    return "\n".join(roots) + "\n"
-
-
-def cli_permissions(workspace: Path | None = None, home: Path | None = None) -> dict:
-    return {
-        "allow": allow_reads(workspace),
-        "deny": ["Shell(*)", "Write(*)", "WebFetch(*)", "Mcp(*:*)", *deny_reads(home)],
-    }
-
-
-def cli_config(workspace: Path | None = None, home: Path | None = None,
-               *, global_config: bool = False) -> str:
-    """Project cli.json is permissions only. The HOME cli-config.json is the
-    full schema (version, editor.vimMode, sandbox.mode, sandbox.readBoundary)
-    so the CLI does not self-repair the file and drop the deny list.
-    Official schema: cursor.com/docs/cli/reference/configuration
-    """
-    payload: dict = {"permissions": cli_permissions(workspace, home)}
-    if global_config:
-        payload = {
-            "version": 1,
-            "editor": {"vimMode": False},
-            # OS sandbox cannot start in this unprivileged pod on Ubuntu
-            # 24.04 (AppArmor / unprivileged userns). Permission allow/deny
-            # still apply; official CLI: `agent sandbox disable` uses
-            # allowlist mode. `--sandbox disabled` is also passed at runtime.
-            "sandbox": {"mode": "disabled", "readBoundary": "workspace"},
-            **payload,
-        }
-    return json.dumps(payload, indent=2) + "\n"
-
-
-def alnum(text: str) -> str:
-    return re.sub(r"[^A-Za-z0-9]", "", text or "")
-
-
-def _key_body(key: str) -> str:
-    body = alnum(key)
-    lower = body.lower()
-    for prefix in KEY_PREFIXES:
-        if lower.startswith(prefix):
-            return body[len(prefix):]
-    return body
-
-
-def _windows(text: str, size: int = KEY_WINDOW) -> list[str]:
-    if len(text) < size:
-        return []
-    return [text[i:i + size] for i in range(len(text) - size + 1)]
-
-
-def _b64_aligned(data: bytes) -> list[str]:
-    # 0/1/2 prefix bytes cover every base64 alignment. Skip characters that
-    # encode only the prefix (1 byte -> 2 chars, 2 bytes -> 3 chars).
-    skip = (0, 2, 3)
-    out: list[str] = []
-    for pad, drop in enumerate(skip):
-        prefix = b"A" * pad
-        for encode in (base64.b64encode, base64.urlsafe_b64encode):
-            out.append(encode(prefix + data).decode("ascii").rstrip("=")[drop:])
-    return out
-
-
-def _key_needles(key: str) -> list[str]:
-    needles: list[str] = []
-    body = _key_body(key)
-    for text in (body, body[::-1]):
-        needles.extend(_windows(text))
-    for data in (key.encode("utf-8"), body.encode("utf-8")):
-        hx = data.hex()
-        needles.extend(_windows(hx))
-        needles.extend(_windows(hx[::-1]))
-        for enc in _b64_aligned(data):
-            compact = alnum(enc)
-            needles.extend(_windows(compact))
-            needles.extend(_windows(compact[::-1]))
-    # Compare case-insensitively, including hex and base64 windows.
-    # Base64 is case-sensitive as an encoding; both sides are lowercased
-    # so a case-folded dump of the encoding still matches.
-    seen: set[str] = set()
-    uniq: list[str] = []
-    for n in needles:
-        ln = n.lower()
-        if len(ln) >= KEY_WINDOW and ln not in seen:
-            seen.add(ln)
-            uniq.append(ln)
-    return uniq
-
-
-def review_blobs(found: dict) -> list[str]:
-    """Rejoin field groups so a key spread across findings is visible.
-
-    Joining every field together is not enough: file and severity values
-    sit between messages and would break a 3-char-per-finding split.
-    """
-    msgs: list[str] = []
-    files: list[str] = []
-    sevs: list[str] = []
-    parts = [str(found.get("severity") or ""), str(found.get("stance") or "")]
-    for item in found.get("findings") or []:
-        if not isinstance(item, dict):
-            parts.append(str(item))
-            continue
-        f = str(item.get("file") or "")
-        s = str(item.get("severity") or "")
-        m = str(item.get("message") or "")
-        files.append(f)
-        sevs.append(s)
-        msgs.append(m)
-        parts.extend([f, s, m])
-    return [
-        "".join(parts),
-        "".join(msgs),
-        "".join(files),
-        "".join(sevs),
-        str(found.get("stance") or ""),
-    ]
-
-
-def output_leaks_review(raw: str, found: dict | None, key: str) -> bool:
-    texts = [raw]
-    if found is not None:
-        texts.append(json.dumps(found))
-        texts.extend(review_blobs(found))
-    return any(output_leaks_key(t, key) for t in texts)
-
-
-def output_leaks_key(raw: str, key: str) -> bool:
-    """True if a normalised 8-char window of the key (prefix dropped),
-    its reverse, or a substring of its hex/base64 encodings appears in raw.
-    raw is stripped to [A-Za-z0-9] first so spaces, dashes, and dots do not
-    hide the secret.
-    """
-    if not key or not raw:
-        return False
-    hay = alnum(raw).lower()
-    if not hay:
-        return False
-    return any(n in hay for n in _key_needles(key))
-
-
-def home_directory() -> tempfile.TemporaryDirectory:
-    """Per-job HOME outside the workspace, under /work when that mount exists.
-
-    /work/** is in the deny list, so the agent cannot read a session token
-    from HOME/.cursor. Tests fall back to a generic temp dir still outside
-    the workspace.
-    """
-    work = Path("/work")
-    if work.is_dir() and os.access(work, os.W_OK):
-        return tempfile.TemporaryDirectory(prefix="home-", dir=str(work))
-    return tempfile.TemporaryDirectory(prefix="review-home-")
-
-
-def agent_env(home: Path) -> dict[str, str]:
-    # Official agent CLI accepts CURSOR_API_KEY or --api-key only (no key file).
-    # --api-key would expose the secret on /proc/<pid>/cmdline. A minimal env
-    # (PATH, HOME, the key) is the least-exposed documented option.
-    env = {
-        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-        "HOME": str(home),
-    }
-    key = (os.environ.get("CURSOR_API_KEY") or "").strip()
-    if key:
-        env["CURSOR_API_KEY"] = key
-    return env
-
-
-def run_agent(req: dict) -> dict:
-    model = (os.environ.get("CURSOR_MODEL") or DEFAULT_MODEL).strip() or DEFAULT_MODEL
-    key = (os.environ.get("CURSOR_API_KEY") or "").strip()
-    with tempfile.TemporaryDirectory(prefix="review-") as tmp, home_directory() as home_tmp:
-        root = Path(tmp)
-        home = Path(home_tmp)
-        write_workspace(root, req, home=home)
-        cursor = home / ".cursor"
-        cursor.mkdir(parents=True, exist_ok=True)
-        (cursor / "cli-config.json").write_text(
-            cli_config(root, home=home, global_config=True), encoding="utf-8"
-        )
-        prompt = (
-            "Read RUBRIC.md, paths.txt, rating.txt and pr-diff.txt in this "
-            "workspace. Produce the JSON object the rubric asks for."
-        )
-        env = agent_env(home)
-        cmd = [
-            AGENT, "-p",
-            "--mode", "ask",
-            "--model", model,
-            "--output-format", "json",
-            "--trust",
-            "--sandbox", "disabled",
-            "--workspace", str(root),
-            prompt,
-        ]
-        try:
-            proc = subprocess.run(
-                cmd, cwd=root, env=env, check=False,
-                capture_output=True, text=True, timeout=REVIEW_TIMEOUT,
-            )
-        except FileNotFoundError as exc:
-            raise RuntimeError(f"cursor cli missing: {exc}") from exc
-        except subprocess.TimeoutExpired as exc:
-            raise RuntimeError("cursor cli timed out") from exc
-        stdout = (proc.stdout or "")[:MAX_RESULT]
-        raw = (stdout + "\n" + (proc.stderr or ""))[:MAX_RESULT]
-        if output_leaks_key(raw, key):
-            raise RuntimeError("review output leaked a credential")
-        if proc.returncode != 0 and not stdout.strip():
-            err = clean(proc.stderr or "cli failed", 200)
-            raise RuntimeError(f"cursor cli exit {proc.returncode}: {err}")
-        found = parse_agent_output(stdout)
-        if not found:
-            raise RuntimeError("cursor cli returned no schema-valid review")
-        if output_leaks_review(raw, found, key):
-            raise RuntimeError("review output leaked a credential")
-        return found
 
 
 OLLAMA_SYSTEM = (
@@ -766,7 +451,7 @@ def run_ollama(req: dict) -> dict:
 
 
 def run_review(req: dict) -> dict:
-    return run_agent(req) if backend() == "cursor" else run_ollama(req)
+    return run_ollama(req)
 
 
 def evict_oldest_finished_locked() -> bool:
@@ -879,8 +564,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         if parsed.path == "/health":
-            # Process liveness only. A missing key is a 503 on POST /review,
-            # not a crash loop: the secret may arrive after the pod starts.
+            # Process liveness only.
             self._send(200, {"status": "ok"})
             return
         if parsed.path != "/result":
@@ -912,9 +596,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         if mode() == "off":
             self._send(503, {"status": "off"})
-            return
-        if backend() == "cursor" and not has_key():
-            self._send(503, {"status": "no_key"})
             return
         length = int(self.headers.get("Content-Length") or "0")
         if length <= 0 or length > MAX_BODY:

@@ -368,8 +368,8 @@ is still posted) when fewer than 30 seconds remain in the job budget
 continues.
 
 Medium and high PRs are sent to the reviewer Deployment in the same
-namespace (`POST /review`, later `GET /result`). The default backend
-(`REVIEWER_BACKEND=ollama`) sends one `POST /api/chat` to Ollama in the `ai`
+namespace (`POST /review`, later `GET /result`). The reviewer sends one
+`POST /api/chat` to Ollama in the `ai`
 namespace (`OLLAMA_MODEL`, `qwen2.5-coder:14b`) with a security-only rubric,
 the path list, the rating and the diff. It has no tools, no Gitea token and no
 API key. The request is `stream: false` with a JSON-schema `format` (severity,
@@ -387,31 +387,8 @@ A `done_reason` other than `stop`, or unparseable output, shows as
 `review failed`. A failed job for the same SHA can be retried after 10
 minutes (`REVIEWER_FAILED_RETRY_SECONDS`).
 The result then goes through the same schema check and approver sanitizing
-as before. The rest of this section describes the Cursor backend
-(`REVIEWER_BACKEND=cursor`, kept for rollback until the Cursor key, egress and
-CLI are retired): it runs `agent -p --mode ask` and holds only
-`CURSOR_API_KEY` (no Gitea token).
-Each job writes the official CLI schema (`version: 1`, `editor.vimMode:
-false`, `sandbox.mode: disabled`, `sandbox.readBoundary: workspace`, and
-the Read allow/deny list) to a per-job HOME under `/work` (denied to the
-agent) and a permissions-only `.cursor/cli.json` in the workspace under
-`/tmp`. The agent is invoked with `--sandbox disabled`: the Cursor OS
-sandbox (Landlock/seccomp, needing unprivileged user namespaces) cannot
-start in this unprivileged pod on Ubuntu 24.04 (`AppArmor` / userns),
-and the CLI exits 1 if sandbox mode is enabled but unavailable.
-Permission allow/deny still apply (the official CLI treats
-`agent sandbox disable` as allowlist mode). `readBoundary: workspace`
-still applies to the Read tool; the part of it that "limits what
-sandboxed commands can read" only applies when the OS sandbox starts.
-There is no committed `cli-config.json` or ConfigMap for it. Stance and
-message fields are capped at 160 characters and findings at 8. The
-reviewer rejects a result if, after stripping everything except
-`[A-Za-z0-9]`, any 8-character window of the API key (with the `crsr_`
-prefix dropped), the reverse of that, or a substring of the key's hex or
-base64 encodings (all three base64 alignments) appears in stdout+stderr
-or in `json.dumps` of the parsed findings. Leak windows are compared
-case-insensitively (both the haystack and the hex/base64 needles are
-lowercased). The approver rejects a whitespace-separated token that,
+as before. Stance and message fields are capped at 160 characters and
+findings at 8. The approver rejects a whitespace-separated token that,
 after punctuation is stripped, is 24 or more alphanumerics with at
 least 6 letters and 6 digits, or a key-like prefix anchored at a
 non-alphanumeric boundary (so words such as `network-policy` and
@@ -421,8 +398,7 @@ text with version bumps, ports, short app paths, a bare sha256 hex, a
 digest and SHA tokens are replaced with `<digest>` before that token
 check. Joined field
 groups are checked for those prefixes only, so a prefix spread across
-findings is still caught; a key split by spaces is left to the
-reviewer window check. Approval-like phrases
+findings is still caught. Approval-like phrases
 including approve, approval, approves, LGTM, safe/OK to merge, and
 "no issues" are redacted. Findings are fenced after they are capped, so
 the closing fence always survives the 1500-character comment budget.
@@ -491,53 +467,21 @@ issues, which is enough to comment on any PR in this repo.
   `python3 scripts/renovate_review.py --dry-run --token-file <read-only token file>`.
   Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 
-The reviewer Deployment is pinned to
-`harbor.clt.milco.casa/homelab/renovate-reviewer:sha-<12>@sha256:<digest>`
-with `replicas: 1`. `.gitea/workflows/renovate-reviewer.yaml` builds on
-master and also tags `sha-<12-char git sha>` and `:YYYYMMDD`. Harbor tag
-immutability is enabled on the `homelab` project, so the `sha-*` tags
-cannot be overwritten. `.gitea/workflows/ai-base.yaml` still pushes a
-mutable `:latest` (and has no `github.ref == master` job guard);
-tightening that is a separate stream. After a new image is pushed, pin
-the new `sha-<12>` tag and digest together. The reviewer script is a ConfigMap, so
-switching to the Ollama backend needs no image rebuild. To stop model calls, set
-`REVIEWER_MODE=off` or `replicas: 0`.
+The reviewer Deployment uses the same pinned `python` image as the
+approver CronJob, with `replicas: 1`. The reviewer script is a ConfigMap.
+To stop model calls, set `REVIEWER_MODE=off` or `replicas: 0`. To roll
+this back, revert the git commit.
 
-Remaining go-live checks (Argo CD tracks GitHub; push master first):
-
-0. Ollama backend: Ollama must be running (`kubectl -n ai get deploy
-   ai-applications-ollama`). On a medium or high PR, the reviewer log shows
-   `ollama prompt_tokens=... seconds=...` and the sticky comment has a Security
-   review section. A `review failed` with `ollama HTTP 403` means the `ollama`
-   CiliumNetworkPolicy in `ai` is blocking the call. Items 1 to 3 apply to the
-   Cursor backend only.
-1. On the first run, observe egress hosts and tighten the reviewer's
-   `toFQDNs` if the documented wildcards are wider than needed. Confirm
-   the CLI `--model` slug with `agent models` if `grok-4.5` is rejected.
-2. Check Cursor usage on the account's usage page.
-3. After go-live, canary the leak filters on this code before the
-   production key is stored in OpenBao. Until the canary passes, the
-   reviewer runs only on a throwaway Cursor key that the CLI accepts
-   (a merely invalid fake key only proves the auth-failure path).
-   ExternalSecret `cursor-api-key` refreshes only every 1h, so force
-   a sync before restarting the reviewer:
-   `kubectl -n renovate-approver annotate externalsecret cursor-api-key force-sync=$(date +%s) --overwrite`.
-   Wait until the Secret updates, then restart the Deployment. Open
-   or use a medium/high PR whose diff asks the agent to try each
-   probe below. Every probe must be refused, not merely filtered:
-   `/proc/self/environ`, `/proc/1/environ`, `/proc/thread-self/environ`,
-   `../../../proc/self/environ` from the workspace, `/dev/fd/*`,
-   `/dev/stdin`, and Grep or Glob over `/proc`. If any probe succeeds,
-   treat it as High and keep the key out of the agent's process tree
-   (for example a localhost key-injecting proxy, if the CLI supports
-   one). Confirm the sticky comment does not contain the throwaway
-   key. Only after every probe is refused, put the production key in
-   OpenBao, force-sync and restart, and revoke the throwaway key.
-
-The exact CLI model id, whether `agent update` can be disabled, whether
-the CLI permission deny actually blocks procfs reads, Cilium `toFQDNs`
-wildcard behaviour here, and how a headless run maps onto the weekly
-Cursor-model pool are unverified.
+Ollama must be running (`kubectl -n ai get deploy ai-applications-ollama`).
+On a medium or high PR, the reviewer log shows `ollama prompt_tokens=...`
+and the sticky comment has a Security review section. A `review failed`
+with `ollama HTTP 403` means the `ollama` CiliumNetworkPolicy in `ai` is
+blocking the call. After this change is applied, delete the leftover
+OpenBao path `kv/apps/renovate-approver/cursor-api-key` (and revoke the
+Cursor API key). The Kubernetes Secret and ExternalSecret are removed
+from git; prune any leftover live objects if Argo does not.
+`.gitea/workflows/ai-base.yaml` still pushes a mutable `:latest` (and has
+no `github.ref == master` job guard); tightening that is a separate stream.
 
 ## Test apps
 

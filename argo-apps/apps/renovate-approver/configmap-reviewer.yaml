@@ -1,6 +1,5 @@
 ---
 # REVIEWER_MODE=off stops new reviews without scaling the Deployment.
-# REVIEWER_BACKEND is ollama (local model) or cursor (CLI, retired after the canary).
 # replicas: 0 on the reviewer Deployment is the other kill switch.
 apiVersion: v1
 kind: ConfigMap
@@ -8,4 +7,3 @@ metadata:
   name: renovate-reviewer-config
 data:
   REVIEWER_MODE: review
-  REVIEWER_BACKEND: ollama
