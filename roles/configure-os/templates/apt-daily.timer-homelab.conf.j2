@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# Refresh package lists before the 06:00 upgrade window. The vendor timer
+# is 06:00,18:00 with a 12h random delay, so nodes could refresh on
+# different days. OnCalendar= clears the vendor list (systemd appends
+# OnCalendar otherwise). 15m stagger avoids a simultaneous apt lock on
+# every node without crossing midnight.
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 05:00:00
+RandomizedDelaySec=15m
+Persistent=true
