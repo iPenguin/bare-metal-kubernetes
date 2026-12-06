@@ -18,8 +18,9 @@ the PR touches and that were sent, never a high-risk path (CI, scripts,
 Renovate and lint config, bootstrap, the approver itself), creates, deletes
 or renames nothing, changes at most FIXUP_MAX_LINES lines, adds or removes
 no URL, secret-looking or risky line, keeps every line the update added, and passes
-`git apply --check`; and no line the patch adds or removes touches an image,
-registry, security setting, command or version (CHANGE_RISK). A valid patch is committed through the Gitea contents
+`git apply --check`; no change may sit under a command, image, env, host or similar
+key, inside a script block, or use a merge key or `{{`; and no added or removed line
+may touch an image, registry, hostname, security setting, command or version. A valid patch is committed through the Gitea contents
 API (Gitea signs it) to a new `renovate-fixup/<pr>-<sha12>` branch created
 at the checked head SHA, and a PR to master is opened from it; CI then decides.
 Renovate's branch (push-protected to the Renovate team) is never touched.
@@ -61,8 +62,22 @@ CHANGE_KEYWORDS = re.compile(
     r"run|entrypoint|user|base64|curl|wget|sh\s+-c|eval|bash|tls|insecure",
     re.I,
 )
-# host.name/ or host.name:port/ : a registry or URL host without a scheme.
-HOST_PATH = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?/")
+# Dotted hostname, with or without a path or :port (no scheme needed).
+HOST_PATH = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?")
+MERGE_KEY = re.compile(r"<<\s*:")
+BLOCK_INDICATOR = re.compile(r":\s*([|>][+-]?\d*)\s*(?:#.*)?$")
+LIST_ITEM = re.compile(r"^(-(?:[ \t]+|$))")
+# Keys under which no unreviewed change is allowed, plus the keyword list.
+CONTEXT_KEYS = frozenset({
+    "command", "args", "extraargs", "shell", "image", "env", "host", "tag",
+    "repository", "registry", "chart", "source", "digest", "checksum",
+    "privileged", "hostpath", "hostnetwork", "hostpid", "capabilities",
+    "securitycontext", "runas", "readonlyrootfilesystem",
+    "allowprivilegeescalation", "entrypoint", "user", "become", "run",
+    "script", "cmd", "raw", "stdin", "inline", "body", "python",
+})
+BLOCK_KEYS = CONTEXT_KEYS | frozenset({"script", "run", "shell", "command", "cmd",
+                                       "raw", "stdin", "inline", "body", "python"})
 MAX_FILES = 5
 MAX_FILE_CHARS = 12_000
 # About 28k characters of data at ~3 characters per token leaves room in
@@ -124,7 +139,7 @@ def denied(path: str) -> bool:
     """Paths the fix-up never edits: everything the approver rates high, plus
     what its rubric rates medium for the path alone (OpenBao, the critical
     set, secret/RBAC/policy/ingress names, runner and Python/Ansible pins),
-    images and Dockerfiles, and the Ansible config.
+    images and Dockerfiles, Ansible tasks and handlers, and the Ansible config.
     """
     name = PurePosixPath(path).name
     low = path.lower()
@@ -139,7 +154,14 @@ def denied(path: str) -> bool:
         or bool(rr.CRITICAL_RE.search(path))
         or bool(rr.SENSITIVE_NAME.search(name))
         or name in DENIED_NAMES
+        or role_playbook(path)
     )
+
+
+def role_playbook(path: str) -> bool:
+    """Ansible tasks and handlers: a model must not edit them."""
+    parts = PurePosixPath(path).parts
+    return len(parts) >= 3 and parts[0] == "roles" and parts[2] in ("tasks", "handlers")
 
 
 def safe_path(path: str) -> bool:
@@ -362,24 +384,100 @@ def update_lines(diff: str) -> dict[str, list[str]]:
     return out
 
 
-def changed_lines(before: str, after: str) -> list[str]:
-    """Every line removed from or added to a file, read from the texts
-    themselves rather than from the patch the model wrote."""
-    a, b = before.splitlines(), after.splitlines()
-    out: list[str] = []
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-        if tag != "equal":
-            out += a[i1:i2] + b[j1:j2]
+def norm_key(key: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", key.lower())
+
+
+def risky_key(key: str) -> bool:
+    """True if a YAML key is a command, image, env or other sensitive setting."""
+    return norm_key(key) in CONTEXT_KEYS or bool(CHANGE_KEYWORDS.search(key))
+
+
+def parse_yaml_line(line: str) -> tuple[int, str, int, bool]:
+    """indent of the first token, key (or ''), indent of the key, starts a block scalar."""
+    indent = len(line) - len(line.lstrip(" "))
+    rest = line[indent:]
+    token_indent = indent
+    m = LIST_ITEM.match(rest)
+    if m:
+        rest = rest[m.end():]
+        token_indent = indent + m.end()
+    key, key_indent = "", token_indent
+    merge = re.match(r"(<<)\s*:(.*)$", rest)
+    named = re.match(r"([^:#\s][^:#]*?)\s*:(?:\s+(.*)|())$", rest)
+    if merge:
+        key, key_indent = "<<", token_indent
+    elif named:
+        key, key_indent = named.group(1).strip(), token_indent
+    starts_block = bool(key and BLOCK_INDICATOR.search(line))
+    return indent, key, key_indent, starts_block
+
+
+def annotate_yaml(text: str) -> list[tuple[str, list[str], bool, str]]:
+    """For each line: the line, ancestor keys (including this line's key),
+    whether it is inside a block scalar, and the key that opened that block.
+
+    Indentation-based, for block-style YAML only. Keys stay on the stack
+    through a following block scalar so a change in the body is still
+    under that key.
+    """
+    stack: list[tuple[int, str]] = []
+    in_block = False
+    block_indent = -1
+    block_key = ""
+    out: list[tuple[str, list[str], bool, str]] = []
+    for line in text.splitlines():
+        indent = len(line) - len(line.lstrip(" "))
+        stripped = line.strip()
+        if in_block and (not stripped or indent > block_indent):
+            out.append((line, [k for _, k in stack], True, block_key))
+            continue
+        in_block, block_key = False, ""
+        if not stripped or stripped.startswith("#"):
+            out.append((line, [k for _, k in stack], False, ""))
+            continue
+        _indent, key, key_indent, starts_block = parse_yaml_line(line)
+        pop_at = key_indent if key else indent
+        while stack and stack[-1][0] >= pop_at:
+            stack.pop()
+        if key:
+            stack.append((key_indent, key))
+        if starts_block:
+            in_block, block_indent, block_key = True, key_indent, key
+        out.append((line, [k for _, k in stack], False, block_key if starts_block else ""))
     return out
 
 
-def line_problem(line: str) -> str:
+def changed_contexts(before: str, after: str) -> list[tuple[str, list[str], bool, str]]:
+    """Every added or removed line, with YAML ancestors from its own file."""
+    a, b = before.splitlines(), after.splitlines()
+    a_ann, b_ann = annotate_yaml(before), annotate_yaml(after)
+    out: list[tuple[str, list[str], bool, str]] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag != "equal":
+            out += a_ann[i1:i2] + b_ann[j1:j2]
+    return out
+
+
+def line_problem(line: str, ancestors: list[str] | None = None,
+                 in_block: bool = False, block_key: str = "") -> str:
+    ancestors = list(ancestors or [])
+    haystack = " ".join(ancestors + [line])
+    if "{{" in line:
+        return "patch adds or removes a Helm or template expression"
+    if MERGE_KEY.search(line):
+        return "patch adds or removes a YAML merge key"
+    if any(risky_key(k) for k in ancestors):
+        return "patch changes a value under a command, image, env or similar key"
+    if in_block and (norm_key(block_key) in BLOCK_KEYS or risky_key(block_key)):
+        return "patch changes a command or script block"
     if "://" in line:
         return "patch adds or removes a URL"
     if rr.looks_like_secret(line):
         return "patch adds or removes a secret-looking line"
-    if (rr.SENSITIVE_KIND.search(line) or rr.SENSITIVE_KEY.search(line) or rr.VERSION_TOKEN.search(line)
-            or CHANGE_KEYWORDS.search(line) or HOST_PATH.search(line)):
+    if (rr.SENSITIVE_KIND.search(haystack) or rr.SENSITIVE_KEY.search(haystack)
+            or rr.VERSION_TOKEN.search(line) or CHANGE_KEYWORDS.search(haystack)
+            or HOST_PATH.search(line)):
         return "patch changes an image, registry, version, security setting or command"
     return ""
 
@@ -403,8 +501,8 @@ def validate_patch(patch: str, originals: dict[str, str], required: dict[str, li
         before, after = set(originals[path].splitlines()), set(new[path].splitlines())
         if any(line in before and line not in after for line in required.get(path, [])):
             raise FixupError("patch undoes the dependency update")
-        for line in changed_lines(originals[path], new[path]):
-            problem = line_problem(line)
+        for line, ancestors, in_block, block_key in changed_contexts(originals[path], new[path]):
+            problem = line_problem(line, ancestors, in_block, block_key)
             if problem:
                 raise FixupError(problem)
     return new

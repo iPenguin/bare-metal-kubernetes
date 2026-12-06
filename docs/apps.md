@@ -572,19 +572,29 @@ volume), and holds only `svc_fixup`'s token from OpenBao
   what its rubric rates medium by path (OpenBao, traefik, argo-cd, cert-manager,
   keycloak, lldap, kube-vip and other critical-set names, secret/RBAC/role/
   policy/ingress/serviceaccount/CRD/certificate file names, the Actions runner
-  values), `images/` and any Dockerfile or Containerfile, and
-  `requirements.yml`, `requirements.txt` and `ansible.cfg` anywhere. Content
+  values), `images/` and any Dockerfile or Containerfile,
+  `roles/*/tasks/*` and `roles/*/handlers/*`, and `requirements.yml`,
+  `requirements.txt` and `ansible.cfg` anywhere. Content
   is checked on every line the patch adds or removes, read from the old and
-  new file texts: no `://`, no secret-looking line, no version or digest, no
-  host-with-path (`registry.example/x`), no RBAC, CRD or NetworkPolicy kind or
-  key, and none of these words in any case: image, repository, registry, chart,
-  source, digest, checksum, privileged, hostPath, hostNetwork, hostPID,
-  capabilities, securityContext, runAs, readOnlyRootFilesystem,
-  allowPrivilegeEscalation, command, args, shell, become, RUN, ENTRYPOINT,
-  USER, base64, curl, wget, `sh -c`, eval, bash, tls, insecure (`resource` is
-  exempt). So the fix is a plain key rename or value edit; every line the
-  update added is kept. Files with a carriage return are never sent. The
-  compare must list every commit (`total_commits`).
+  new file texts, together with that line's YAML ancestor keys (an
+  indentation walk of the old or new file). Rejected: a change under
+  `command`, `args`, `extraArgs`, `shell`, `image`, `env`, `host`, `tag`, or
+  any other key in the keyword list; a change inside a `|` / `>` block whose
+  key is one of those or is script/run-ish; a `<<:` merge key; `{{` anywhere
+  in an added or removed line; a `://` URL; a secret-looking line; a version
+  or digest; a dotted hostname (`foo.example`, with or without a path); an
+  RBAC, CRD or NetworkPolicy kind or key; and any of these words in any case:
+  image, repository, registry, chart, source, digest, checksum, privileged,
+  hostPath, hostNetwork, hostPID, capabilities, securityContext, runAs,
+  readOnlyRootFilesystem, allowPrivilegeEscalation, command, args, shell,
+  become, RUN, ENTRYPOINT, USER, base64, curl, wget, `sh -c`, eval, bash,
+  tls, insecure. The word `resource` is not treated as `source`, but
+  `resource: foo.example` is still rejected as a hostname. So the fix is a
+  plain key rename or a value edit such as a port or a `resources.requests`
+  amount, including inside a non-script `|` note; every line the update added
+  is kept. Files with a carriage return are never sent. The compare must list
+  every commit (`total_commits`). `roles/*/tasks/*` and `roles/*/handlers/*`
+  are never edited.
 - Commit: creates branch `renovate-fixup/<pr>-<sha12>` at the checked head
   SHA (`POST /branches` with `old_ref_name` set to that commit, so Renovate
   pushing meanwhile cannot change it; an existing branch or a tip that is not
