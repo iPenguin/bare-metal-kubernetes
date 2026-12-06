@@ -868,18 +868,29 @@ def sanitize_security(result: dict) -> dict | None:
     if not isinstance(findings_in, list):
         return None
     findings = []
-    for item in findings_in[:8]:
-        if not isinstance(item, dict):
+    headline = sev
+    for item in findings_in:
+        if not isinstance(item, dict) or len(findings) >= 8:
+            continue
+        if item.get("severity") in (None, ""):
+            item_sev = sev
+        else:
+            item_sev = str(item.get("severity")).strip().lower()
+        if item_sev not in ("info", "low", "medium", "high", "critical"):
             continue
         line = item.get("line") if isinstance(item.get("line"), int) else 0
         findings.append({
             "file": clean(item.get("file") or "", 120),
             "line": line if 0 <= line <= 1_000_000 else 0,
-            "severity": clean(item.get("severity") or sev, 20),
+            "severity": item_sev,
             "message": inert(clean(CONTROL.sub("", redact_approval_phrases(str(item.get("message") or ""))), 160)),
         })
+        if ("info", "low", "medium", "high", "critical").index(item_sev) > (
+            "info", "low", "medium", "high", "critical"
+        ).index(headline):
+            headline = item_sev
     stance = inert(clean(CONTROL.sub("", redact_approval_phrases(str(result.get("stance") or ""))), 160))
-    cleaned = {"severity": sev, "stance": stance, "findings": findings}
+    cleaned = {"severity": headline, "stance": stance, "findings": findings}
     if result_looks_like_secret(cleaned):
         return None
     return cleaned

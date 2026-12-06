@@ -44,6 +44,9 @@ spec:
               value: /work
             - name: TMPDIR
               value: /tmp
+            # Same tag as models.pull in ai/open-webui-values.yaml.
+            - name: OLLAMA_MODEL
+              value: qwen2.5-coder:14b
             # Exact CLI model id is unverified; override after `agent models`.
             - name: CURSOR_MODEL
               value: grok-4.5
@@ -52,6 +55,11 @@ spec:
                 configMapKeyRef:
                   name: renovate-reviewer-config
                   key: REVIEWER_MODE
+            - name: REVIEWER_BACKEND
+              valueFrom:
+                configMapKeyRef:
+                  name: renovate-reviewer-config
+                  key: REVIEWER_BACKEND
             - name: CURSOR_API_KEY
               valueFrom:
                 secretKeyRef:
