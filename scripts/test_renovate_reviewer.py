@@ -123,7 +123,7 @@ class Server(unittest.TestCase):
         result = {"severity": "medium", "findings": [], "stance": "ok"}
         with mock.patch.object(rev, "has_key", return_value=True), \
              mock.patch.object(rev, "mode", return_value="review"), \
-             mock.patch.object(rev, "run_agent", return_value=result):
+             mock.patch.object(rev, "run_review", return_value=result):
             code, body = self.call("POST", "/review", payload())
             self.assertEqual(code, 202)
             self.assertEqual(body["status"], "pending")
@@ -138,6 +138,19 @@ class Server(unittest.TestCase):
                 import time
                 time.sleep(0.02)
         self.fail("result never became ok")
+
+    def test_ollama_backend_needs_no_key(self):
+        with mock.patch.object(rev, "has_key", return_value=False), \
+             mock.patch.object(rev, "mode", return_value="review"), \
+             mock.patch.object(rev, "run_review", return_value=OLLAMA_REVIEW):
+            code, body = self.call("POST", "/review", payload(), env={"REVIEWER_BACKEND": "ollama"})
+        self.assertEqual(code, 202)
+
+    def test_cursor_backend_still_needs_a_key(self):
+        with mock.patch.object(rev, "has_key", return_value=False), \
+             mock.patch.object(rev, "mode", return_value="review"):
+            code, body = self.call("POST", "/review", payload(), env={"REVIEWER_BACKEND": "cursor"})
+        self.assertEqual((code, body["status"]), (503, "no_key"))
 
     def test_missing_result_is_404(self):
         code, body = self.call("GET", f"/result?sha={SHA}")
@@ -346,7 +359,7 @@ class Caps(unittest.TestCase):
         result = {"severity": "medium", "findings": [], "stance": "ok"}
         with mock.patch.object(rev, "has_key", return_value=True), \
              mock.patch.object(rev, "mode", return_value="review"), \
-             mock.patch.object(rev, "run_agent", return_value=result):
+             mock.patch.object(rev, "run_review", return_value=result):
             body = payload(diff_hash="0" * 32)
             code, got = self.call("POST", "/review", body)
         self.assertEqual(code, 202)
@@ -374,7 +387,7 @@ class Caps(unittest.TestCase):
         result = {"severity": "medium", "findings": [], "stance": "ok"}
         with mock.patch.object(rev, "has_key", return_value=True), \
              mock.patch.object(rev, "mode", return_value="review"), \
-             mock.patch.object(rev, "run_agent", return_value=result):
+             mock.patch.object(rev, "run_review", return_value=result):
             code, got = self.call("POST", "/review", payload())
         self.assertEqual(code, 202)
         self.assertNotIn(oldest, rev._jobs)
@@ -391,6 +404,152 @@ class Caps(unittest.TestCase):
             code, got = self.call("POST", "/review", payload())
         self.assertEqual(code, 429)
         self.assertEqual(got["status"], "busy")
+
+
+OLLAMA_REVIEW = {
+    "severity": "low",
+    "findings": [{"file": "a.yaml", "line": 3, "severity": "low", "message": "pin the tag"}],
+    "stance": "minor",
+}
+
+
+def chat_reply(review=None, content=None, **over):
+    reply = {
+        "message": {"role": "assistant", "content": content if content is not None else json.dumps(review)},
+        "done": True,
+        "done_reason": "stop",
+        "prompt_eval_count": 900,
+        "eval_count": 60,
+        "total_duration": 4_000_000_000,
+    }
+    reply.update(over)
+    return reply
+
+
+def file_diff(name: str, lines: int) -> str:
+    return f"diff --git a/{name} b/{name}\n" + "".join(f"+line {i} of {name}\n" for i in range(lines))
+
+
+class FitDiff(unittest.TestCase):
+    def test_small_diff_is_untouched(self):
+        text, note = rev.fit_diff(DIFF)
+        self.assertEqual((text, note), (DIFF, ""))
+
+    def test_large_file_is_cut_and_small_file_kept_whole(self):
+        small = file_diff("small.yaml", 3)
+        big = file_diff("big.yaml", 5000)
+        text, note = rev.fit_diff(small + big, budget=2000)
+        self.assertIn(small, text)
+        self.assertIn("more characters of this file's diff omitted", text)
+        self.assertLess(len(text), 2200)
+        self.assertIn("1 files cut, 0 omitted", note)
+
+    def test_is_deterministic(self):
+        diff = "".join(file_diff(f"f{i}.yaml", 100 * (i + 1)) for i in range(6))
+        self.assertEqual(rev.fit_diff(diff, budget=3000), rev.fit_diff(diff, budget=3000))
+
+    def test_files_past_the_cap_are_omitted(self):
+        diff = "".join(file_diff(f"f{i}.yaml", 50) for i in range(rev.MAX_PROMPT_FILES + 5))
+        text, note = rev.fit_diff(diff, budget=20_000)
+        self.assertEqual(text.count("diff --git "), rev.MAX_PROMPT_FILES)
+        self.assertIn("5 omitted", note)
+
+    def test_budget_fits_the_context(self):
+        # About 3 chars per token measured; prompt text and the answer need ~2k.
+        self.assertLess(rev.MAX_PROMPT_DIFF / 2.5 + 2000 + rev.NUM_PREDICT, rev.NUM_CTX)
+
+
+class OllamaBackend(unittest.TestCase):
+    def req(self, **over):
+        body = payload(**over)
+        req, err = rev.valid_request(body)
+        self.assertEqual(err, "")
+        return req
+
+    def test_request_uses_chat_api_without_keep_alive(self):
+        seen = {}
+
+        class Resp:
+            def read(self, n=-1):
+                return json.dumps(chat_reply(OLLAMA_REVIEW)).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            seen["url"] = request.full_url
+            seen["method"] = request.get_method()
+            seen["body"] = json.loads(request.data.decode())
+            seen["timeout"] = timeout
+            return Resp()
+
+        with mock.patch.object(rev.urllib.request, "urlopen", fake_urlopen):
+            got = rev.run_ollama(self.req())
+        self.assertEqual(got["severity"], "low")
+        self.assertTrue(seen["url"].endswith("/api/chat"))
+        self.assertEqual(seen["method"], "POST")
+        body = seen["body"]
+        self.assertFalse(body["stream"])
+        self.assertNotIn("keep_alive", body)
+        self.assertEqual(body["model"], "qwen2.5-coder:14b")
+        self.assertLessEqual(body["options"]["num_ctx"], 12288)
+        self.assertEqual(body["format"]["required"], ["severity", "findings", "stance"])
+        self.assertEqual(seen["timeout"], rev.REVIEW_TIMEOUT)
+        self.assertIn(DIFF.strip(), body["messages"][1]["content"])
+
+    def test_model_comes_from_env(self):
+        with mock.patch.dict(os.environ, {"OLLAMA_MODEL": "other:1b"}), \
+             mock.patch.object(rev, "ollama_chat", return_value=chat_reply(OLLAMA_REVIEW)) as chat:
+            rev.run_ollama(self.req())
+        self.assertEqual(chat.call_args[0][1], "other:1b")
+
+    def test_fenced_or_wrapped_output_still_parses(self):
+        content = "```json\n" + json.dumps(OLLAMA_REVIEW) + "\n```"
+        with mock.patch.object(rev, "ollama_chat", return_value=chat_reply(content=content)):
+            self.assertEqual(rev.run_ollama(self.req())["findings"][0]["file"], "a.yaml")
+
+    def test_garbage_output_fails_the_job(self):
+        for content in ("not json", '{"severity":"approve-it","findings":[]}', ""):
+            with mock.patch.object(rev, "ollama_chat", return_value=chat_reply(content=content)):
+                with self.assertRaises(RuntimeError):
+                    rev.run_ollama(self.req())
+
+    def test_truncated_diff_adds_a_note_finding_within_the_cap(self):
+        many = {"severity": "low", "stance": "x", "findings": [
+            {"file": f"{i}.yaml", "line": i, "severity": "low", "message": "m"} for i in range(7)]}
+        diff = file_diff("big.yaml", 10_000)
+        with mock.patch.object(rev, "ollama_chat", return_value=chat_reply(many)):
+            got = rev.run_ollama(self.req(diff=diff))
+        self.assertEqual(len(got["findings"]), 8)
+        self.assertEqual(got["findings"][-1]["severity"], "info")
+        self.assertIn("Review is partial", got["findings"][-1]["message"])
+
+    def test_context_overflow_adds_a_note(self):
+        reply = chat_reply(OLLAMA_REVIEW, prompt_eval_count=rev.NUM_CTX)
+        with mock.patch.object(rev, "ollama_chat", return_value=reply):
+            got = rev.run_ollama(self.req())
+        self.assertIn("context limit", got["findings"][-1]["message"])
+
+    def test_http_error_and_unreachable_are_runtime_errors(self):
+        err = rev.urllib.error.HTTPError("http://x", 403, "denied", {}, None)
+        with mock.patch.object(rev.urllib.request, "urlopen", side_effect=err):
+            with self.assertRaisesRegex(RuntimeError, "HTTP 403"):
+                rev.ollama_chat([], "m", 1)
+        with mock.patch.object(rev.urllib.request, "urlopen", side_effect=OSError("down")):
+            with self.assertRaisesRegex(RuntimeError, "unreachable"):
+                rev.ollama_chat([], "m", 1)
+
+    def test_backend_switch(self):
+        with mock.patch.object(rev, "run_ollama", return_value="o") as o, \
+             mock.patch.object(rev, "run_agent", return_value="a") as a:
+            with mock.patch.dict(os.environ, {"REVIEWER_BACKEND": "cursor"}):
+                self.assertEqual(rev.run_review({}), "a")
+            with mock.patch.dict(os.environ, {"REVIEWER_BACKEND": ""}):
+                self.assertEqual(rev.run_review({}), "o")
+        self.assertEqual((o.call_count, a.call_count), (1, 1))
 
 
 if __name__ == "__main__":

@@ -368,8 +368,23 @@ is still posted) when fewer than 30 seconds remain in the job budget
 continues.
 
 Medium and high PRs are sent to the reviewer Deployment in the same
-namespace (`POST /review`, later `GET /result`). The reviewer runs
-`agent -p --mode ask` and holds only `CURSOR_API_KEY` (no Gitea token).
+namespace (`POST /review`, later `GET /result`). The default backend
+(`REVIEWER_BACKEND=ollama`) sends one `POST /api/chat` to Ollama in the `ai`
+namespace (`OLLAMA_MODEL`, `qwen2.5-coder:14b`) with a security-only rubric,
+the path list, the rating and the diff. It has no tools, no Gitea token and no
+API key. The request is `stream: false` with a JSON-schema `format` (severity,
+findings, stance), `num_ctx` 12288, `num_predict` 768, temperature 0.1 and no
+`keep_alive` (the server keeps the model resident). The diff is cut to 22,000
+characters (about 7.3k tokens at the measured 3 characters per token): files
+that fit an equal share stay whole, larger files are cut at a line, files past
+40 are dropped, and the review gets an `info` finding saying it is partial.
+The timeout is 120s (`REVIEWER_TIMEOUT_SECONDS`); a 7.7k-token review took
+25s on the 3060. Ollama errors or unparseable output show as `review failed`.
+The result then goes through the same schema check and approver sanitizing
+as before. The rest of this section describes the Cursor backend
+(`REVIEWER_BACKEND=cursor`, kept for rollback until the Cursor key, egress and
+CLI are retired): it runs `agent -p --mode ask` and holds only
+`CURSOR_API_KEY` (no Gitea token).
 Each job writes the official CLI schema (`version: 1`, `editor.vimMode:
 false`, `sandbox.mode: disabled`, `sandbox.readBoundary: workspace`, and
 the Read allow/deny list) to a per-job HOME under `/work` (denied to the
@@ -462,7 +477,7 @@ issues, which is enough to comment on any PR in this repo.
   merge base; an empty or failed fetch is a gate failure (still commented,
   never approved).
 - Kill switch: set `suspend: true` on the CronJob in git (not with kubectl),
-  or set the CronJob's `REVIEW_MODE` env to `off`. To stop Cursor calls only,
+  or set the CronJob's `REVIEW_MODE` env to `off`. To stop model calls only,
   set `REVIEWER_MODE=off` on ConfigMap `renovate-reviewer-config`, or set
   the reviewer Deployment `replicas: 0`. The Actions comment workflow is
   retired; its repo secret and variable were removed.
@@ -478,11 +493,18 @@ immutability is enabled on the `homelab` project, so the `sha-*` tags
 cannot be overwritten. `.gitea/workflows/ai-base.yaml` still pushes a
 mutable `:latest` (and has no `github.ref == master` job guard);
 tightening that is a separate stream. After a new image is pushed, pin
-the new `sha-<12>` tag and digest together. To stop Cursor calls, set
+the new `sha-<12>` tag and digest together. The reviewer script is a ConfigMap, so
+switching to the Ollama backend needs no image rebuild. To stop model calls, set
 `REVIEWER_MODE=off` or `replicas: 0`.
 
 Remaining go-live checks (Argo CD tracks GitHub; push master first):
 
+0. Ollama backend: Ollama must be running (`kubectl -n ai get deploy
+   ai-applications-ollama`). On a medium or high PR, the reviewer log shows
+   `ollama prompt_tokens=... seconds=...` and the sticky comment has a Security
+   review section. A `review failed` with `ollama HTTP 403` means the `ollama`
+   CiliumNetworkPolicy in `ai` is blocking the call. Items 1 to 3 apply to the
+   Cursor backend only.
 1. On the first run, observe egress hosts and tighten the reviewer's
    `toFQDNs` if the documented wildcards are wider than needed. Confirm
    the CLI `--model` slug with `agent models` if `grok-4.5` is rejected.
