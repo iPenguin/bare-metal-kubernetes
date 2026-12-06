@@ -566,14 +566,33 @@ volume), and holds only `svc_fixup`'s token from OpenBao
 - Patch checks, all fail closed: a unified diff of at most 8,000 characters
   and `FIXUP_MAX_LINES` (40) changed lines, only file headers and hunks (no
   create, delete, rename, mode or binary), only files the PR touches and that
-  were sent, never a path the approver rates high (`.gitea/`, `scripts/`,
+  were sent, and `git apply --check` passes in a scratch tree. Paths never
+  edited: everything the approver rates high (`.gitea/`, `scripts/`,
   `renovate.json`, lint configs, bootstrap, appsets, the approver itself),
-  no added line with `://` or that looks like a secret, every line the update
-  added is kept, and `git apply --check` passes in a scratch tree.
-- Commit: re-reads the PR head and stops if it moved, then commits the new
-  file contents (blob SHAs pinned) with the Gitea contents API, so Gitea signs
-  it, to a new branch `renovate-fixup/<pr>-<sha12>` cut from the Renovate head,
-  and opens a PR from it to master that supersedes the Renovate PR. The
+  what its rubric rates medium by path (OpenBao, traefik, argo-cd, cert-manager,
+  keycloak, lldap, kube-vip and other critical-set names, secret/RBAC/role/
+  policy/ingress/serviceaccount/CRD/certificate file names, the Actions runner
+  values), `images/` and any Dockerfile or Containerfile, and
+  `requirements.yml`, `requirements.txt` and `ansible.cfg` anywhere. Content
+  is checked on every line the patch adds or removes, read from the old and
+  new file texts: no `://`, no secret-looking line, no version or digest, no
+  host-with-path (`registry.example/x`), no RBAC, CRD or NetworkPolicy kind or
+  key, and none of these words in any case: image, repository, registry, chart,
+  source, digest, checksum, privileged, hostPath, hostNetwork, hostPID,
+  capabilities, securityContext, runAs, readOnlyRootFilesystem,
+  allowPrivilegeEscalation, command, args, shell, become, RUN, ENTRYPOINT,
+  USER, base64, curl, wget, `sh -c`, eval, bash, tls, insecure (`resource` is
+  exempt). So the fix is a plain key rename or value edit; every line the
+  update added is kept. Files with a carriage return are never sent. The
+  compare must list every commit (`total_commits`).
+- Commit: creates branch `renovate-fixup/<pr>-<sha12>` at the checked head
+  SHA (`POST /branches` with `old_ref_name` set to that commit, so Renovate
+  pushing meanwhile cannot change it; an existing branch or a tip that is not
+  that SHA ends the attempt), commits the new file contents (blob SHAs pinned)
+  to it with the Gitea contents API, so Gitea signs it, and opens a PR from it
+  to master that supersedes the Renovate PR. The commit message is fixed;
+  the model's one-line summary appears only in the PR title and body, passed
+  through `inert` and with approval phrases redacted. The
   Renovate branch is never touched (`renovate/**` is push-protected to the
   Renovate team), so Renovate keeps managing its PR. An unverified signature
   is reported as `warning`. The fix-up PR is not `svc_renovate`'s, so
@@ -581,9 +600,21 @@ volume), and holds only `svc_fixup`'s token from OpenBao
   attempt while a fix-up PR for that Renovate PR is open.
 - Kill switch: `suspend: true` in git, or `FIXUP_MODE=off` on the CronJob.
 - Account: Gitea bot user `svc_fixup`, alone in team Fixup with access only to
-  this repo (code and pulls write, actions read, the rest read or none), not
-  in Approvers, Owners or Renovate and on no merge or push whitelist; token
-  scope `write:repository` only.
+  this repo: code write and pulls write; Actions read (the job reads pr-checks
+  runs and failed job logs, as the approver does); issues, wiki, packages,
+  releases and projects none. Not in Approvers, Owners or Renovate and on no
+  merge or push whitelist; token scope `write:repository` only.
+- Branch protection: do not add a rule for `renovate-fixup/**` that leaves
+  `svc_fixup` off its push whitelist. Gitea checks protection on every ref
+  creation (`POST /branches` and the contents API both push through the
+  pre-receive hook, and `CanUserPush` is false for everyone not whitelisted),
+  so the job would fail at the branch step. The fix-up branches stay
+  unprotected: reaching master still takes a PR, an owner's approval, signed
+  commits and `pr-checks`. If the pod or token is suspect: revoke the
+  `svc_fixup` token in Gitea, replace it in OpenBao, delete stray
+  `renovate-fixup/*` branches and close their PRs.
+- Unsuspend: only after the account and token above exist and
+  HomelabSecBot has cleared the patch checks.
 - Local dry run (prints the patch, writes nothing; needs Ollama on
   `OLLAMA_URL`, for example a port-forward):
   `OLLAMA_URL=http://127.0.0.1:11434 python3 scripts/renovate_fixup.py --dry-run --pr <n> --token-file <read-only token file>`.
