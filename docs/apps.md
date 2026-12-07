@@ -295,6 +295,36 @@ bytes). The ExternalSecret syncs them hourly; restart the Deployment after a
 change. The AppProject is bootstrap: `kubectl apply -f
 argo-apps/bootstrap/oauth2-proxy.yaml` and `argo-apps/bootstrap/dashy.yaml`.
 
+## Dig plugin
+
+The `dig` Deployment in `kube-utils` (`argo-apps/apps/utils/utils.yaml`) is an
+Argo CD ApplicationSet plugin. The traefik and plex ApplicationSets POST a
+hostname to it and get back IPv4/IPv6 addresses for MetalLB annotations.
+
+The ApplicationSet controller reads `ConfigMap argocd/dig` for `baseUrl` and
+`requestTimeout`, and resolves `token: $dig-token:token` from Secret
+`argocd/dig-token`. It sends that value as `Authorization: Bearer <token>`
+to `POST /api/v1/getparams.execute`. The dig server requires the same header,
+compares it with `hmac.compare_digest`, and returns 401 if the header or the
+server token is missing and 403 if the Bearer token does not match. `GET
+/healthz` is unauthenticated so kubelet probes keep working if the token is
+missing; plugin requests still fail closed.
+
+That token is a pre-shared value you create, not something issued by Gitea
+or Keycloak. Order of operations:
+
+1. Store a new token at OpenBao `kv/apps/argocd/dig-token`, key `token`
+   (`openssl rand -base64 32`). Do this before merging: after Argo syncs,
+   the dig pod mounts the token and the ApplicationSet controller reads the
+   argocd Secret, so an empty path leaves dig Pending and the traefik and
+   plex appsets unable to generate.
+2. Merge, push to GitHub, and wait for Argo and both ExternalSecrets to
+   become Ready (`argo-apps/apps/utils/dig-token-secret.yaml`: `argocd/dig-token`
+   for the controller, `kube-utils/dig-token` mounted at `/var/run/dig/token`
+   for the pod).
+3. Then remove `plugin.myplugin.token` from `argocd-secret` if that key is
+   still there (the ConfigMap used to point at that docs-example key).
+
 ## Argo app validation
 
 pr-checks runs `scripts/validate_argo_apps.py`. It builds `argo-apps/appsets` and
