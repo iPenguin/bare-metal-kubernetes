@@ -295,6 +295,23 @@ bytes). The ExternalSecret syncs them hourly; restart the Deployment after a
 change. The AppProject is bootstrap: `kubectl apply -f
 argo-apps/bootstrap/oauth2-proxy.yaml` and `argo-apps/bootstrap/dashy.yaml`.
 
+## Dig plugin
+
+The `dig` Deployment in `kube-utils` (`argo-apps/apps/utils/utils.yaml`) is an
+Argo CD ApplicationSet plugin. The traefik and plex ApplicationSets POST a
+hostname to it and get back IPv4/IPv6 addresses for MetalLB annotations.
+
+The ApplicationSet controller reads `ConfigMap argocd/dig` for `baseUrl` and
+`requestTimeout`, and resolves `token: $dig-token:token` from Secret
+`argocd/dig-token`. That token is a pre-shared value you create, not something
+issued by Gitea or Keycloak. Store it at OpenBao `kv/apps/argocd/dig-token`,
+key `token` (`openssl rand -base64 32`). The ExternalSecret is
+`argo-apps/apps/utils/dig-token-secret.yaml`. After it syncs, remove
+`plugin.myplugin.token` from `argocd-secret` if that key is still there (the
+ConfigMap used to point at that docs-example key). The dig HTTP server does
+not check the token today; the controller still requires the Secret to exist
+or the appsets fail to generate.
+
 ## Argo app validation
 
 pr-checks runs `scripts/validate_argo_apps.py`. It builds `argo-apps/appsets` and

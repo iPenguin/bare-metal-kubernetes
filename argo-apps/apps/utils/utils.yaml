@@ -7,7 +7,9 @@ metadata:
 data:
   requestTimeout: "60"
   baseUrl: "http://dig.kube-utils.svc.cluster.local:8000"
-  token: "$plugin.myplugin.token"
+  # ApplicationSet controller resolves this from Secret dig-token
+  # (OpenBao kv/apps/argocd/dig-token, key token). Do not put the value here.
+  token: "$dig-token:token"
 ---
 apiVersion: apps/v1
 kind: Deployment
