@@ -1,0 +1,61 @@
+---
+# gVisor (runsc) as an extra CRI-O runtime, handler `runsc` for RuntimeClass
+# `gvisor`. Follows gvisor.dev/docs/user_guide/containerd/crio/. Each release
+# unpacks to its own directory; the configs point at it, so a version bump
+# rewrites them and restarts CRI-O. Old release directories are left behind.
+
+- name: Install bzip2 for the gVisor release tarball
+  ansible.builtin.apt:
+    name: bzip2
+    state: present
+
+- name: Create gVisor release directory
+  ansible.builtin.file:
+    path: "{{ crio_gvisor_dir }}"
+    owner: root
+    group: root
+    mode: "0755"
+    state: directory
+  register: crio_gvisor_dir_state
+
+- name: Download gVisor release
+  ansible.builtin.get_url:
+    url: https://github.com/google/gvisor/releases/download/release-{{ gvisor_version }}/gvisor-x86_64.tar.bz2
+    dest: "{{ crio_gvisor_dir }}/gvisor-x86_64.tar.bz2"
+    owner: root
+    group: root
+    mode: "0644"
+    checksum: "sha256:https://github.com/google/gvisor/releases/download/release-{{ gvisor_version }}/SHA256SUMS"
+  register: crio_gvisor_download
+  # In --check a new release directory is not created, so there is nowhere to download to.
+  when: not (ansible_check_mode and crio_gvisor_dir_state is changed)
+
+# runsc finds its helpers in gvisor-bin/ next to the runsc binary.
+- name: Unpack gVisor release
+  ansible.builtin.unarchive:
+    src: "{{ crio_gvisor_dir }}/gvisor-x86_64.tar.bz2"
+    dest: "{{ crio_gvisor_dir }}"
+    remote_src: true
+    owner: root
+    group: root
+    creates: "{{ crio_gvisor_dir }}/runsc"
+  # In --check a new tarball is not downloaded, so there is nothing to unpack.
+  when: not (ansible_check_mode and (crio_gvisor_dir_state is changed or crio_gvisor_download is changed))
+
+- name: Configure runsc shim
+  ansible.builtin.template:
+    src: runsc.toml
+    dest: /etc/crio/runsc.toml
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart CRI-O
+
+- name: Add runsc runtime to CRI-O
+  ansible.builtin.template:
+    src: 20-gvisor.conf
+    dest: /etc/crio/crio.conf.d/20-gvisor.conf
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Restart CRI-O

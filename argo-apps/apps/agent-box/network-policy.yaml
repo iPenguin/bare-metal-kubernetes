@@ -1,0 +1,77 @@
+---
+# No ingress (the worker dials out; probes come from the kubelet). Egress:
+# - cluster DNS, answering only the names below
+# - Gitea and Harbor through Traefik (8443)
+# - the Kubernetes API (read-only RBAC)
+# - Ollama in `ai`; its own policy limits this caller to POST /api/chat
+# - the Grok Build worker endpoints from the self-hosted worker docs
+#   (docs.grok.com/build/agents-window/cloud-agent/self-hosted). --connect-workspace
+#   is off, so cursor.blob.core.windows.net is not allowed.
+# Nothing else: no chart repos, PyPI or GitHub. validate_argo_apps.py and
+# other networked checks run in pr-checks.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: agent-box
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: agent-box
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchName: git.clt.milco.casa
+              - matchName: harbor.clt.milco.casa
+              - matchName: ai-applications-ollama.ai.svc.cluster.local
+              - matchName: api2.cursor.sh
+              - matchName: api2direct.cursor.sh
+              - matchName: api3.cursor.sh
+              - matchName: downloads.cursor.com
+              - matchName: agent-stores.s3.us-east-1.amazonaws.com
+              - matchName: cloud-agent-artifacts.s3.us-east-1.amazonaws.com
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: traefik
+            app.kubernetes.io/name: traefik
+      toPorts:
+        - ports:
+            - port: "8443"
+              protocol: TCP
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ai
+            app.kubernetes.io/component: open-webui-ollama
+      toPorts:
+        - ports:
+            - port: "11434"
+              protocol: TCP
+    - toFQDNs:
+        - matchName: api2.cursor.sh
+        - matchName: api2direct.cursor.sh
+        - matchName: api3.cursor.sh
+        - matchName: downloads.cursor.com
+        - matchName: agent-stores.s3.us-east-1.amazonaws.com
+        - matchName: cloud-agent-artifacts.s3.us-east-1.amazonaws.com
+      toPorts:
+        - ports:
+            - port: "443"
+              protocol: TCP

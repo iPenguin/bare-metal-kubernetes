@@ -1,0 +1,80 @@
+# Builds images/agent-box and pushes it to Harbor as
+# harbor.clt.milco.casa/homelab/agent-box:<CURSOR_AGENT_VERSION> and
+# :<CURSOR_AGENT_VERSION>-<yyyymmdd>. The StatefulSet pins the dated tag@digest
+# by hand after a build (docs/apps.md, Agent box).
+#
+# Same runner and Harbor secrets (HARBOR_USERNAME, HARBOR_PASSWORD) as ai-base.yaml.
+---
+name: agent-box
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - images/agent-box/**
+      - requirements-ci.lock
+      - requirements.yml
+      - .gitea/workflows/agent-box.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: harbor.clt.milco.casa
+  IMAGE: harbor.clt.milco.casa/homelab/agent-box
+  # Grok Build CLI. No Renovate datasource: bump by hand from the DOWNLOAD_URL in
+  # https://cursor.com/install, at least 48h after its release, and sha256 the tarball.
+  CURSOR_AGENT_VERSION: 2026.12.04-3564be9
+  CURSOR_AGENT_SHA256: 49a6a2d2c1aa87ad1156d1e639bdefc679c698e90191f7ef591803824063bc68  # pragma: allowlist secret
+  # renovate: datasource=github-releases depName=helm/helm
+  HELM_VERSION: 3.22.1
+  HELM_SHA256: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea  # pragma: allowlist secret
+  # renovate: datasource=github-releases depName=yannh/kubeconform
+  KUBECONFORM_VERSION: 0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  # pragma: allowlist secret
+
+jobs:
+  build:
+    # Docker socket and Harbor credentials (argo-apps/apps/gitea/actions-build-values.yaml).
+    # Image-build workflows only, never on pull_request (scripts/check-runner-labels.py).
+    runs-on: docker-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to Harbor
+        env:
+          HARBOR_USERNAME: ${{ secrets.HARBOR_USERNAME }}
+          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+        run: echo "$HARBOR_PASSWORD" | docker login "$REGISTRY" -u "$HARBOR_USERNAME" --password-stdin
+
+      # kubectl follows the cluster version in versions.yaml.
+      - name: Build and push
+        env:
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+          REVISION: ${{ github.sha }}
+        run: |
+          kubectl_version=$(sed -n 's/^kubernetes_version: *//p' hosts/group_vars/all/versions.yaml)
+          tag="${CURSOR_AGENT_VERSION}-$(date -u +%Y%m%d)"
+          docker build \
+            --pull \
+            --provenance=false \
+            --file images/agent-box/Dockerfile \
+            --build-arg "KUBECTL_VERSION=$kubectl_version" \
+            --build-arg "HELM_VERSION=$HELM_VERSION" \
+            --build-arg "HELM_SHA256=$HELM_SHA256" \
+            --build-arg "KUBECONFORM_VERSION=$KUBECONFORM_VERSION" \
+            --build-arg "KUBECONFORM_SHA256=$KUBECONFORM_SHA256" \
+            --build-arg "CURSOR_AGENT_VERSION=$CURSOR_AGENT_VERSION" \
+            --build-arg "CURSOR_AGENT_SHA256=$CURSOR_AGENT_SHA256" \
+            --label "org.opencontainers.image.source=$SOURCE_URL" \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            --tag "$IMAGE:$CURSOR_AGENT_VERSION" \
+            --tag "$IMAGE:$tag" \
+            .
+          docker push "$IMAGE:$CURSOR_AGENT_VERSION"
+          docker push "$IMAGE:$tag"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$tag"

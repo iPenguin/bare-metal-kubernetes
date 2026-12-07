@@ -1,0 +1,15 @@
+---
+# Read-only cluster access. `view` excludes Secrets. No write verbs anywhere:
+# applies stay with BrianM.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: agent-box-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: agent-box
+    namespace: agent-box

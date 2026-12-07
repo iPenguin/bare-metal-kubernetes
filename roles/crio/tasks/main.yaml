@@ -112,6 +112,12 @@
     mode: "0640"
   notify: Restart CRI-O
 
+- name: Install gVisor runtime
+  ansible.builtin.import_tasks: gvisor.yaml
+  when:
+    - crio_gvisor_enabled | bool
+    - inventory_hostname in groups['workers']
+
 - name: Link common binary
   ansible.builtin.file:
     src: /usr/libexec/crio/conmon

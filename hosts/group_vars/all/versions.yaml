@@ -17,6 +17,9 @@ cilium_cli_version: 0.20.3
 containerd_version: 2.4.2
 # renovate: datasource=github-releases depName=cri-o/cri-o
 crio_version: 1.36.8
+# gVisor (runsc) for CRI-O RuntimeClass `gvisor`; installed only when crio_version >= 1.37.
+# renovate: datasource=github-releases depName=google/gvisor extractVersion=^release-(?<version>.+)$
+gvisor_version: 20261130.0
 
 # renovate: datasource=github-releases depName=helm/helm
 helm_version: 3.22.1

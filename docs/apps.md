@@ -65,7 +65,9 @@
   ClusterIP, IPv4 only). It serves `qwen2.5-coder:14b` for the PR reviewer and
   Open WebUI. No Ingress; the CiliumNetworkPolicy `ollama` allows 11434 from
   Open WebUI in full, from `renovate-reviewer` only as POST `/api/chat` and
-  `/api/generate`, and from `renovate-fixup` only as POST `/api/chat` (Cilium L7).
+  `/api/generate`, and from `renovate-fixup` and `agent-box` only as POST
+  `/api/chat` (Cilium L7). Requests queue: the reviewer, Open WebUI and agent-box
+  share the one slot.
 - One model resident (`OLLAMA_KEEP_ALIVE=-1`, one parallel request). Callers must
   not send their own `keep_alive`, or they unload it.
 - The model comes from `models.pull` at pod start (about 9 GB, a few minutes on
@@ -75,6 +77,57 @@
 - Replicas are ignored by Argo: `kubectl -n ai scale deploy/ai-applications-ollama --replicas=1`.
 - Pulls need egress to `registry.ollama.ai` and one Cloudflare R2 host; both are
   named in the CiliumNetworkPolicy.
+
+## Agent box
+
+A Grok Build worker (`cursor-agent worker start`, My Machines) in namespace
+`agent-box`, so agents can work on this repo without a laptop. One StatefulSet
+replica; the worker registers as `agent-box` and works in a clone of
+`homelab/bare-metal-kubernetes` on a 20Gi `ceph-block` PVC (`/workspace`).
+
+- Isolation: RuntimeClass `gvisor` (runsc), restricted PSS, non-root, read-only
+  root filesystem, no capabilities. RBAC is ClusterRole `view` (no Secrets, no
+  writes); applies, playbook runs and merges stay with a human. No SSH keys or
+  vault password in the pod.
+- Egress (CiliumNetworkPolicy `agent-box`): DNS for the listed names only,
+  Gitea and Harbor via Traefik, the API server, Ollama (POST `/api/chat`) and
+  the Grok Build worker hosts. No chart repos, PyPI or GitHub: networked checks
+  (`validate_argo_apps.py`) run in pr-checks. No ingress.
+- Git: commits as `svc_grokbot`, SSH-signed (`gpg.format=ssh`). Gitea auth is a
+  credential helper reading the mounted token. Ollama is `$OLLAMA_HOST`.
+- Image: `images/agent-box` (python slim, git, kubectl at `kubernetes_version`,
+  helm, kubeconform, the pr-checks lint tools, Grok Build CLI), built by
+  `.gitea/workflows/agent-box.yaml` on `docker-build` on push to master. The CLI
+  has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its sha256 by
+  hand from `https://cursor.com/install`.
+- Probes use `/healthz` on 8080; `/readyz` returns 503 while a session runs.
+  `--idle-release-timeout=0` keeps the worker registered.
+
+OpenBao keys (`kv/apps/agent-box/...`):
+- `grok-build-api-key`, key `api-key`: personal user API key (Grok Dashboard >
+  API Keys; My Machines needs a Premium+ plan).
+- `gitea-token`, key `token`: a svc_grokbot token for this pod,
+  `write:repository` and `write:issue`.
+- `signing-key`, key `private-key`: OpenSSH ed25519 key, no passphrase. Add the
+  public key to svc_grokbot in Gitea and verify it.
+
+Bring-up order:
+1. Upgrade Kubernetes and CRI-O to 1.37 (gVisor's CRI-O guide needs 1.37+).
+2. `ansible-playbook run.yaml --tags crio`: with `crio_version` >= 1.37 the crio
+   role installs gVisor (`gvisor_version`) on workers under
+   `/opt/gvisor/<version>` and adds runtime `runsc` (`/etc/crio/runsc.toml`,
+   `/etc/crio/crio.conf.d/20-gvisor.conf`), restarting CRI-O. Before that it
+   skips; `-e crio_gvisor_enabled=true` forces it. Run it on one worker first
+   (`--limit w1.clt.milco.casa`); `crio status config` should show the runsc runtime.
+3. Fill the OpenBao keys.
+4. After the `agent-box` workflow pushes an image, pin
+   `<version>-<yyyymmdd>@sha256:...` in `statefulset.yaml` and set `replicas: 1`
+   (it ships at 0).
+5. The worker appears under My Machines in the Grok Build agent picker.
+
+Not deployed: kagent and Agent Substrate. Both need Kubernetes 1.37, a
+PostgreSQL 15+ the charts don't provide, and CA/JWT pools made imperatively with
+the `kubectl ate` plugin, so they don't fit Argo as-is.
 
 ## AI trainers
 
@@ -134,7 +187,7 @@ configs, recipes, and prompts do not belong in this repo.
     4 slots. It runs PR jobs, so jobs get no Docker socket (`docker_host: "-"`)
     and can't use `docker build` or `docker run`.
   - `gitea-actions-build` (`actions-build-values.yaml` on top of it): label
-    `docker-build`, 1 slot, jobs get the socket. Only `ai-base` uses it, never
+    `docker-build`, 1 slot, jobs get the socket. Only `ai-base` and `agent-box` use it, never
     on `pull_request`; `scripts/check-runner-labels.py` fails pr-checks
     otherwise, and on any workflow here using `docker`. The
     token is repo-scoped to `homelab/bare-metal-kubernetes`. Mint it in the
