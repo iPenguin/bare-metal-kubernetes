@@ -475,10 +475,12 @@ never used for approval. If the reviewer is down the comment says
 evicts the oldest finished job when it would otherwise exceed 200
 entries.
 
-The Gitea team is Approvers, with access only on `bare-metal-kubernetes`;
+The Gitea team is Approvers; it needs read access on this repo.
 `svc_approver` is its only member and it is on master's approvals whitelist
 with Owners. The token has `write:issue`; the team has write on pulls and
-issues, which is enough to comment on any PR in this repo.
+issues, which is enough to comment on any PR in this repo. Approvers has
+code read and pulls/issues write on bare-metal-kubernetes,
+external-dns-openwrt-webhook and app repos in the org.
 
 - Gate (approval only; commenting does not require it): open, non-draft PR
   by `svc_renovate` from a `renovate/*` branch of this repo, every commit
@@ -531,6 +533,35 @@ issues, which is enough to comment on any PR in this repo.
   set `REVIEWER_MODE=off` on ConfigMap `renovate-reviewer-config`, or set
   the reviewer Deployment `replicas: 0`. The Actions comment workflow is
   retired; its repo secret and variable were removed.
+- Auto-merge: `renovate.json` decides which PRs automerge, not the
+  approver's rating. Patch, digest and pinDigest updates use Gitea
+  platform automerge (`merge-commit`), except minor or major, the Gitea
+  server image, kubelet-csr-approver, reflector, external-dns, velero,
+  minio, harbor, the Gitea chart, the Actions runner chart and images,
+  oauth2-proxy, Harbor-hosted homelab images, `versions.yaml`,
+  `images/**`, and the listed high paths. They wait for the required
+  `pr-checks / *` statuses and 1 approval from Approvers or Owners.
+  For an auto-merge-eligible PR, `svc_approver` approves only when the
+  floor is Low and every dep is model-Low at the current head. The model
+  can only withhold that approval. Unknown, pending, unavailable,
+  failed, partial, a sha mismatch, or more than 10 deps counts as not
+  Low. Other PRs keep floor-only approval, for BrianM to merge by hand.
+  The full risk-gate comes after the shadow week. The CRITICAL_RE
+  expansion from #71 was dropped on purpose: the script moved, and those
+  charts are excluded by the `renovate.json` dep rules, so the approver
+  can still rate them Low but they never automerge. The 48h release wait
+  stays in the global Renovate config and is not lowered here. This
+  takes effect when it is merged on Gitea, because Renovate reads Gitea;
+  a Gitea merge still deploys nothing until it is pulled and pushed to
+  GitHub. Accepted risk: Gitea 28.4 marks approvals stale asynchronously
+  (go-gitea#39172; fix #39199 is not in 28.4), and the required context
+  `pr-checks / *` is satisfied by skipped `(push)` statuses, so someone
+  holding `svc_renovate` credentials could force-push new content in the
+  1-4 s after an approval on a low PR and have it auto-merged, including
+  `.gitea/workflows` changes. Not done yet: require the exact
+  `(pull_request)` checks, or a separate merge bot that checks the
+  approval `commit_id` against the head, waits 5 minutes for the head to
+  stay stable, and verifies the Actions run.
 - Local dry run (prints the would-be comments, posts nothing):
   `python3 argo-apps/apps/renovate-approver/renovate_review.py --dry-run --token-file <read-only token file>`.
   Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
