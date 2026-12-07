@@ -623,7 +623,7 @@ class Comment(unittest.TestCase):
         self.assertIn("### Risk: Low\n", one)
         self.assertNotIn("### Review", one)
         self.assertIn("Signed: yes · pr-checks: 2 success · Approvable: yes\n", one)
-        self.assertIn("Model risk (shadow, not used for approval): unknown\n", one)
+        self.assertIn("Model risk (required for approval; auto-merge-eligible): unknown\n", one)
         self.assertIn("not run (low)", one)
         self.assertIn(rr.SECURITY_HEADING, one)
         self.assertIn("author=`svc_renovate`", one)
@@ -1566,7 +1566,7 @@ rook_version: 1.20.10
         ]}, got)
         self.assertEqual(rr.model_overall(ratings, len(r.deps)), "unknown")
         out = rr.render(SHA, r, ["argo-apps/a.yaml"], GREEN, SIGNED, "1", model=ratings)
-        self.assertIn("Model risk (shadow, not used for approval): unknown", out)
+        self.assertIn("Model risk (required for approval; auto-merge-eligible): unknown", out)
         self.assertIn("| Low | unknown |", out)
 
     def test_reviewer_down_skips_the_rest_of_the_sweep(self):
@@ -1580,8 +1580,8 @@ rook_version: 1.20.10
                 first = rr.fetch_security_review(1, SHA, "diff", ["a.yaml"], rr.LOW, [], comps)
                 second = rr.fetch_security_review(2, SHA, "diff", ["a.yaml"], rr.LOW, [], comps)
         self.assertEqual(len(calls), 1)
-        self.assertEqual(first, ("unavailable", {}))
-        self.assertEqual(second, ("unavailable", {}))
+        self.assertEqual(first, ("unavailable", {}, "unavailable"))
+        self.assertEqual(second, ("unavailable", {}, "unavailable"))
         rr.reset_reviewer_down()
         with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local", "REVIEWER_MODE": "review"}):
             with mock.patch.object(rr, "_reviewer_http", return_value=(404, {})) as http:
@@ -1857,6 +1857,139 @@ class ApproverManifests(unittest.TestCase):
         self.assertIn('value: "150"', text)
         self.assertIn("activeDeadlineSeconds: 180", text)
         self.assertEqual(rr.DEFAULT_BUDGET_SECONDS, 150)
+
+
+class AutomergeModelGate(unittest.TestCase):
+    BODY = Approve.BODY
+    def setUp(self):
+        rr.reset_reviewer_down()
+
+    def api(self, *a, **k):
+        return Approve.api(self, *a, **k)
+
+    def run_review(self, *a, **k):
+        return Approve.run_review(self, *a, **k)
+
+    def posted(self, api):
+        return Approve.posted(self, api)
+
+    def comments(self, api):
+        return Approve.comments(self, api)
+
+    def model_reply(self, *a, **k):
+        return Approve.model_reply(self, *a, **k)
+
+    def test_script_exclusions_match_renovate_json(self):
+        import json
+        root = Path(__file__).resolve().parents[1]
+        cfg = json.loads((root / "renovate.json").read_text())
+        deps, files = [], []
+        enabled = False
+        for rule in cfg["packageRules"]:
+            if rule.get("automerge") is True:
+                enabled = True
+                self.assertEqual(set(rule.get("matchUpdateTypes") or []), {"patch", "digest", "pinDigest"})
+            if rule.get("automerge") is False:
+                deps.extend(rule.get("matchDepNames") or [])
+                deps.extend(rule.get("matchPackageNames") or [])
+                files.extend(rule.get("matchFileNames") or [])
+        self.assertTrue(enabled)
+        self.assertEqual(sorted(deps), sorted(rr.AUTOMERGE_EXCLUDED_DEPS))
+        self.assertEqual(sorted(files), sorted(rr.AUTOMERGE_EXCLUDED_FILES))
+
+    def test_eligible_patch_needs_model_low(self):
+        dep = rr.Dep("plexinc/pms-docker", "patch", "1.0.0", "1.0.1")
+        files = ["argo-apps/apps/plex/values.yaml"]
+        self.assertTrue(rr.automerge_eligible([dep], files))
+        self.assertFalse(rr.model_allows_approval({0: ("Low", "")}, 1, "ok", "", SHA))
+        self.assertTrue(rr.model_allows_approval({0: ("Low", "")}, 1, "ok", SHA, SHA))
+        self.assertFalse(rr.model_allows_approval({0: ("High", "")}, 1, "ok", SHA, SHA))
+        for status in ("pending", "unavailable", "failed", "partial", "off", "sha-mismatch"):
+            with self.subTest(status):
+                self.assertFalse(rr.model_allows_approval({0: ("Low", "")}, 1, status, SHA, SHA))
+        self.assertFalse(rr.model_allows_approval({}, 0, "ok", SHA, SHA))
+        self.assertFalse(rr.model_allows_approval({i: ("Low", "") for i in range(11)}, 11, "ok", SHA, SHA))
+
+    def test_excluded_deps_and_files_are_not_eligible(self):
+        files = ["argo-apps/apps/velero/values.yaml"]
+        self.assertFalse(rr.automerge_eligible(
+            [rr.Dep("velero/velero", "patch", "1.0.0", "1.0.1")], files))
+        self.assertFalse(rr.automerge_eligible(
+            [rr.Dep("harbor", "patch", "1.19.4", "1.19.5")], ["argo-apps/appsets/harbor.yaml"]))
+        self.assertFalse(rr.automerge_eligible(
+            [rr.Dep("actions", "patch", "0.1.3", "0.1.4")], ["argo-apps/appsets/gitea.yaml"]))
+        self.assertFalse(rr.automerge_eligible(
+            [rr.Dep("harbor.clt.milco.casa/homelab/ai-base", "digest", "a", "b")],
+            ["argo-apps/apps/ai/forge.yaml"]))
+        self.assertFalse(rr.automerge_eligible(
+            [rr.Dep("helm/helm", "patch", "3.0.0", "3.0.1")],
+            ["hosts/group_vars/all/versions.yaml"]))
+        self.assertFalse(rr.automerge_eligible(
+            [rr.Dep("docker.io/nvidia/cuda", "patch", "1.0.0", "1.0.1")],
+            ["images/ai-base/Dockerfile"]))
+        self.assertFalse(rr.automerge_eligible(
+            [rr.Dep("plexinc/pms-docker", "minor", "1.0.0", "1.1.0")],
+            ["argo-apps/apps/plex/values.yaml"]))
+
+    def plex_case(self, components, sha=SHA, status="ok", stance="routine"):
+        api = self.api()
+        body = table("| plexinc/pms-docker | patch | `1.43.3` → `1.43.4` |")
+        diff = diff_of("argo-apps/apps/plex/values.yaml",
+                       ("    image: plexinc/pms-docker:1.43.3", "    image: plexinc/pms-docker:1.43.4"))
+        def text(path):
+            api.calls.append(("TEXT", path, None))
+            return pins_or(path, diff)
+        api.text = text
+        reply = {"status": status, "sha": sha, "severity": "info", "stance": stance,
+                 "findings": [], "components": components}
+        def fake_http(method, url, payload=None, timeout=3):
+            return 200, reply
+        with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local", "REVIEWER_MODE": "review"}):
+            with mock.patch.object(rr, "_reviewer_http", fake_http):
+                self.run_review(api, body=body)
+        return api
+
+    def test_eligible_plex_patch_approved_only_when_model_low_at_head(self):
+        api = self.plex_case([{"id": 0, "name": "plexinc/pms-docker", "risk": "Low", "why": "routine"}])
+        self.assertEqual(len(self.posted(api)), 1)
+        comment = self.comments(api)[0][2]["body"]
+        self.assertIn("Model risk (required for approval; auto-merge-eligible): Low", comment)
+
+    def test_eligible_plex_patch_not_approved_when_model_high(self):
+        api = self.plex_case([{"id": 0, "name": "plexinc/pms-docker", "risk": "High", "why": "risky"}])
+        self.assertFalse(self.posted(api))
+
+    def test_eligible_plex_patch_not_approved_when_model_sha_differs(self):
+        api = self.plex_case(
+            [{"id": 0, "name": "plexinc/pms-docker", "risk": "Low", "why": "routine"}],
+            sha="b" * 40,
+        )
+        self.assertFalse(self.posted(api))
+
+    def test_eligible_plex_patch_not_approved_when_partial(self):
+        api = self.plex_case(
+            [{"id": 0, "name": "plexinc/pms-docker", "risk": "Low", "why": "routine"}],
+            stance="PARTIAL REVIEW: cut",
+        )
+        self.assertFalse(self.posted(api))
+
+    def test_excluded_velero_patch_still_approves_without_model_low(self):
+        api = self.api()
+        fake, _ = self.model_reply([{"id": 0, "name": "velero/velero", "risk": "High", "why": "x"}])
+        with mock.patch.dict("os.environ", {"REVIEWER_URL": "http://reviewer.local", "REVIEWER_MODE": "review"}):
+            with mock.patch.object(rr, "_reviewer_http", fake):
+                self.run_review(api)
+        self.assertEqual(len(self.posted(api)), 1)
+
+    def test_bool_component_id_is_not_a_rating(self):
+        asked = [{"id": 0, "name": "a", "change": ""}, {"id": 1, "name": "b", "change": ""}]
+        got = rr.model_ratings({"components": [
+            {"id": True, "risk": "Low"},
+            {"id": False, "risk": "Low"},
+        ]}, asked)
+        self.assertEqual(got[0][0], "unknown")
+        self.assertEqual(got[1][0], "unknown")
+
 
 
 if __name__ == "__main__":

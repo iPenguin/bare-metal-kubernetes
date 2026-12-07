@@ -169,7 +169,27 @@
         "openbao-pi-init.yaml",
         "**/*openbao*",
         "argo-apps/bootstrap/**",
-        "argo-apps/apps/renovate-approver/**"
+        "argo-apps/apps/renovate-approver/**",
+        "hosts/group_vars/all/versions.yaml",
+        "images/**"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Do not automerge the Actions runner chart or runner, dind and oauth2-proxy images",
+      "matchDepNames": [
+        "actions",
+        "docker.gitea.com/runner",
+        "docker.gitea.com/runner-images",
+        "docker.io/library/docker",
+        "quay.io/oauth2-proxy/oauth2-proxy"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Do not automerge Harbor-hosted homelab images",
+      "matchPackageNames": [
+        "harbor.clt.milco.casa/homelab/**"
       ],
       "automerge": false
     }

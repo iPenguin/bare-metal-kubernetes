@@ -42,9 +42,12 @@ REVIEW_MODE (CronJob env) is the kill switch:
 REVIEW_MODE=off still stops it. `--dry-run` prints the would-be comments
 (and approvals, with `--mode approve`) and posts nothing.
 
-The local model also rates each component Low, Medium or High. That is shown
-in the comment (a Model column) and gates nothing: only the deterministic
-rating above decides approval.
+The local model also rates each component Low, Medium or High. It is shown
+in the comment (a Model column). For auto-merge-eligible PRs (renovate.json
+turns automerge on for patch, digest and pinDigest, minus its exclusions) an
+approval also needs every dep model-Low at the current head. Other PRs keep
+the floor-only approval, for BrianM to merge by hand. The model can only
+withhold an approval, never grant one.
 
 Stdlib only.
 """
@@ -978,37 +981,45 @@ def format_security(result: dict) -> str:
 
 
 def fetch_security_review(number: int, sha: str, diff: str, files: list[str], level: int,
-                          reasons: list[str], components: list[dict]) -> tuple[str, dict[str, tuple[str, str]]]:
-    """Ask the reviewer for a result: (security text or status line, model ratings).
+                          reasons: list[str], components: list[dict]) -> tuple[str, dict[int, tuple[str, str]], str]:
+    """Ask the reviewer for a result: (security text, model ratings, model status).
 
-    Ratings are empty unless the result is ok. Never raises into approval.
+    Ratings are empty unless the result is ok and its sha is the requested
+    head. model status is ok, partial, pending, unavailable, failed, off, or
+    sha-mismatch. Never raises into approval.
     """
     if reviewer_mode() == "off":
-        return "not run (off)", {}
+        return "not run (off)", {}, "off"
     if _reviewer_down:
-        return "unavailable", {}
+        return "unavailable", {}, "unavailable"
     url = reviewer_url()
     if not url:
-        return "unavailable", {}
+        return "unavailable", {}, "unavailable"
     dh = review_diff_hash(diff, components)
     try:
         code, body = _reviewer_http("GET", f"{url}/result?sha={sha}&diff_hash={dh}")
     except ReviewerDown:
         mark_reviewer_down()
-        return "unavailable", {}
+        return "unavailable", {}, "unavailable"
     if code == 200 and body.get("status") == "ok":
         cleaned = sanitize_security(body)
         if not cleaned:
-            return "review failed", {}
-        return format_security(cleaned), model_ratings(body, components)
+            return "review failed", {}, "failed"
+        ratings = model_ratings(body, components)
+        if _is_partial(body):
+            return format_security(cleaned), ratings, "partial"
+        got = str(body.get("sha") or "")
+        if got != sha:
+            return format_security(cleaned), ratings, "sha-mismatch"
+        return format_security(cleaned), ratings, "ok"
     if code == 200 and body.get("status") == "pending":
-        return "pending", {}
+        return "pending", {}, "pending"
     if code == 200 and body.get("status") == "failed":
-        return "review failed", {}
+        return "review failed", {}, "failed"
     if code == 429 or body.get("status") == "busy":
-        return "unavailable", {}
+        return "unavailable", {}, "unavailable"
     if code not in (404, 200):
-        return "unavailable", {}
+        return "unavailable", {}, "unavailable"
     payload = {
         "number": number,
         "sha": sha,
@@ -1023,14 +1034,146 @@ def fetch_security_review(number: int, sha: str, diff: str, files: list[str], le
         post_code, post = _reviewer_http("POST", f"{url}/review", payload)
     except ReviewerDown:
         mark_reviewer_down()
-        return "unavailable", {}
+        return "unavailable", {}, "unavailable"
     if post_code in (202, 200) or post.get("status") in ("pending", "ok"):
-        return "pending", {}
+        return "pending", {}, "pending"
     if post_code == 429 or post.get("status") == "busy":
-        return "unavailable", {}
+        return "unavailable", {}, "unavailable"
     if post_code >= 500 or post.get("status") in ("no_key", "off"):
-        return "unavailable", {}
-    return "review failed", {}
+        return "unavailable", {}, "unavailable"
+    return "review failed", {}, "failed"
+
+
+PARTIAL_PREFIX = "PARTIAL REVIEW:"
+
+# Mirrors renovate.json automerge rules. Later packageRules win.
+# A test checks these lists against renovate.json.
+AUTOMERGE_UPDATE_TYPES = {"patch", "digest", "pindigest"}
+AUTOMERGE_EXCLUDED_DEPS = (
+    "kubelet-csr-approver",
+    "reflector",
+    "external-dns",
+    "registry.k8s.io/external-dns/external-dns",
+    "ghcr.io/ipenguin/external-dns-openwrt-webhook",
+    "velero",
+    "velero/velero",
+    "velero/velero-plugin-for-aws",
+    "minio",
+    "harbor",
+    "gitea",
+    "docker.gitea.com/gitea",
+    "actions",
+    "docker.gitea.com/runner",
+    "docker.gitea.com/runner-images",
+    "docker.io/library/docker",
+    "quay.io/oauth2-proxy/oauth2-proxy",
+    "harbor.clt.milco.casa/homelab/**",
+)
+AUTOMERGE_EXCLUDED_FILES = (
+    ".gitea/**",
+    "scripts/**",
+    "renovate.json",
+    ".pre-commit-config.yaml",
+    ".ansible-lint",
+    ".yamllint",
+    ".gitleaks.toml",
+    ".gitleaksignore",
+    ".secrets.baseline",
+    "requirements-ci.*",
+    "roles/kubernetes/**",
+    "roles/crio/**",
+    "roles/cilium/**",
+    "roles/rook/**",
+    "roles/kube-vip/**",
+    "roles/openbao/**",
+    "roles/openbao-pi/**",
+    "openbao-cluster-init.yaml",
+    "openbao-pi-init.yaml",
+    "**/*openbao*",
+    "argo-apps/bootstrap/**",
+    "argo-apps/apps/renovate-approver/**",
+    "hosts/group_vars/all/versions.yaml",
+    "images/**",
+)
+
+
+def _is_partial(result: dict) -> bool:
+    stance = str(result.get("stance") or "")
+    if stance.startswith(PARTIAL_PREFIX):
+        return True
+    for item in result.get("findings") or []:
+        if isinstance(item, dict) and str(item.get("message") or "").startswith(PARTIAL_PREFIX):
+            return True
+    return False
+
+
+def minimatch(path: str, pattern: str) -> bool:
+    """Path glob with ** (Renovate matchFileNames / matchPackageNames)."""
+    p, s = pattern.split("/"), path.split("/")
+
+    def rec(i: int, j: int) -> bool:
+        if i == len(p):
+            return j == len(s)
+        if p[i] == "**":
+            if i == len(p) - 1:
+                return True
+            return any(rec(i + 1, k) for k in range(j, len(s) + 1))
+        if j == len(s):
+            return False
+        return fnmatch.fnmatchcase(s[j], p[i]) and rec(i + 1, j + 1)
+
+    return rec(0, 0)
+
+
+def _name_excluded(name: str) -> bool:
+    for pattern in AUTOMERGE_EXCLUDED_DEPS:
+        if "**" in pattern or "*" in pattern:
+            if minimatch(name, pattern):
+                return True
+        elif name == pattern:
+            return True
+    return False
+
+
+def automerge_eligible(deps: list[Dep], files: list[str]) -> bool:
+    """True when renovate.json would turn automerge on for this PR.
+
+    Eligible only if there is at least one dep and every dep is patch,
+    digest or pinDigest, and no dep or changed file is excluded. Unknown
+    update types are not eligible. If we cannot tell an exclusion matched,
+    the PR stays eligible, which requires model-Low before approval.
+    """
+    if not deps:
+        return False
+    for dep in deps:
+        if dep.update.lower() not in AUTOMERGE_UPDATE_TYPES:
+            return False
+        if _name_excluded(dep.name):
+            return False
+    for path in files:
+        if any(minimatch(path, g) for g in AUTOMERGE_EXCLUDED_FILES):
+            return False
+    return True
+
+
+def model_allows_approval(model: dict[int, tuple[str, str]], dep_count: int,
+                          model_status: str, model_sha: str, head_sha: str) -> bool:
+    """Every dep is model-Low, from the structured field, bound to head_sha.
+
+    The model can only withhold approval. unknown, pending, unavailable,
+    failed, partial, sha mismatch, no deps, or more than 10 deps is not Low.
+    """
+    if model_status != "ok":
+        return False
+    if not model_sha or model_sha != head_sha:
+        return False
+    if dep_count < 1 or dep_count > MAX_COMPONENTS:
+        return False
+    for i in range(dep_count):
+        risk = model.get(i, ("unknown", ""))[0]
+        if risk != "Low":
+            return False
+    return True
 
 
 def security_review_line(level: int, review: str | None = None) -> str:
@@ -1066,7 +1209,10 @@ def component_request(rating: Rating) -> list[dict]:
 
 
 def model_ratings(result: dict, components: list[dict]) -> dict[int, tuple[str, str]]:
-    """id -> (Low|Medium|High|unknown, why), for shadow display only.
+    """id -> (Low|Medium|High|unknown, why).
+
+    Display only, except the auto-merge-eligible approval check, which
+    requires every dep to be Low. The rating comes only from `risk`.
 
     The rating comes only from the structured `risk` field of an item whose
     `id` is one we asked about, and only if risk is exactly Low, Medium or
@@ -1080,7 +1226,7 @@ def model_ratings(result: dict, components: list[dict]) -> dict[int, tuple[str, 
         if not isinstance(item, dict):
             continue
         cid, risk = item.get("id"), item.get("risk")
-        if not isinstance(cid, int) or cid not in wanted or not isinstance(risk, str) or risk not in RISKS:
+        if type(cid) is not int or cid not in wanted or not isinstance(risk, str) or risk not in RISKS:
             continue
         why = scrub_model_text(item.get("why") or "", 80)
         why = "" if looks_like_secret(why) else inert(why)
@@ -1113,6 +1259,14 @@ def checks_summary(statuses: list[dict]) -> str:
     return ", ".join(f"{n} {state}" for state, n in sorted(counts.items())) or "none"
 
 
+def model_risk_line(model: dict[int, tuple[str, str]], rating: Rating, files: list[str]) -> str:
+    overall = model_overall(model, len(rating.deps))
+    deps = [d for d, _, _ in rating.deps]
+    if automerge_eligible(deps, files):
+        return f"Model risk (required for approval; auto-merge-eligible): {overall}"
+    return f"Model risk (shadow, not used for approval): {overall}"
+
+
 def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], commits: list[dict], run_id: str,
            problems: list[str] | None = None, renovate: bool = True, security: str | None = None,
            model: dict[str, tuple[str, str]] | None = None) -> str:
@@ -1124,7 +1278,7 @@ def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], com
         f"### Risk: {LEVELS[rating.level].title()}",
         f"Signed: {signed} · pr-checks: {checks_summary(statuses)} · "
         f"Approvable: {approvable_line(problems or [], renovate, rating.level)}",
-        f"Model risk (shadow, not used for approval): {model_overall(model, len(rating.deps))}",
+        model_risk_line(model, rating, files),
         "",
         "| Component | Change | Risk | Model | Why |",
         "| --- | --- | --- | --- | --- |",
@@ -1300,9 +1454,10 @@ def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run:
     rating = rate(deps, files, labels, pins, diff, require_table=renovate)
     if pin_problems:
         rating.raise_to(MEDIUM, "could not load versions.yaml at the merge base")
-    # Reviewer output is untrusted and is never passed to maybe_approve.
-    security, model = fetch_security_review(
+    # Model ratings are used only to withhold approval on auto-merge-eligible PRs.
+    security, model, model_status = fetch_security_review(
         n, head_sha, diff, files, rating.level, rating.reasons, component_request(rating))
+    model_sha = head_sha if model_status == "ok" else ""
     body = render(head_sha, rating, files, statuses, commits, run_id, problems, renovate, security, model)
     print(f"#{n} {LEVELS[rating.level].upper()} gate: {'pass' if not problems else 'blocked: ' + '; '.join(problems)}")
     if mode == "approve":
@@ -1317,13 +1472,15 @@ def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run:
     if dry_run:
         print(body)
         if mode == "approve" and not skip_approve:
-            maybe_approve(api, n, head_sha, rating, problems, True, pr, commits)
+            maybe_approve(api, n, head_sha, rating, problems, True, pr, commits,
+                          files, model, model_status, model_sha)
         return
     # Comment on every PR, then approve only if the gate, rating and budget allow it.
     login = APPROVER_LOGIN if mode == "approve" else api.whoami()
     post_sticky(api, n, body, login)
     if mode == "approve" and not skip_approve:
-        maybe_approve(api, n, head_sha, rating, problems, False, pr, commits)
+        maybe_approve(api, n, head_sha, rating, problems, False, pr, commits,
+                      files, model, model_status, model_sha)
 
 
 
@@ -1363,13 +1520,25 @@ def check_approver(api: Gitea, pr: dict, commits: list[dict]) -> str:
 
 
 def maybe_approve(api: Gitea, number: int, head_sha: str, rating: Rating,
-                  problems: list[str], dry_run: bool, pr: dict, commits: list[dict]) -> None:
-    """APPROVED review on a low PR whose gate passed. Never merges."""
+                  problems: list[str], dry_run: bool, pr: dict, commits: list[dict],
+                  files: list[str] | None = None,
+                  model: dict[int, tuple[str, str]] | None = None,
+                  model_status: str = "unavailable",
+                  model_sha: str = "") -> None:
+    """APPROVED review on a low PR whose gate passed. Never merges.
+
+    Auto-merge-eligible PRs also need every dep model-Low at this head.
+    """
     check_approver(api, pr, commits)
     if problems or rating.level != LOW:
         why = "blocked: " + "; ".join(problems) if problems else LEVELS[rating.level]
         print(f"#{number} not approved ({why})")
         return
+    deps = [d for d, _, _ in rating.deps]
+    if automerge_eligible(deps, files or []):
+        if not model_allows_approval(model or {}, len(deps), model_status, model_sha, head_sha):
+            print(f"#{number} not approved (auto-merge-eligible; model is not Low at this head)")
+            return
     if dry_run:
         print(f"#{number} would approve {head_sha}")
         return
