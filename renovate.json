@@ -3,6 +3,9 @@
   "extends": [
     "config:recommended"
   ],
+  "automergeType": "pr",
+  "platformAutomerge": true,
+  "automergeStrategy": "merge-commit",
   "argocd": {
     "managerFilePatterns": [
       "/^argo-apps/(appsets|bootstrap)/.+\\.yaml$/"
@@ -100,6 +103,75 @@
         "pre-commit"
       ],
       "groupName": "pre-commit hooks"
+    },
+    {
+      "description": "Automerge patch and digest updates via Gitea platform automerge",
+      "matchUpdateTypes": [
+        "patch",
+        "digest",
+        "pinDigest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Do not automerge kubelet-csr-approver, reflector, external-dns, velero, minio, harbor or the Gitea chart",
+      "matchDepNames": [
+        "kubelet-csr-approver",
+        "reflector",
+        "external-dns",
+        "registry.k8s.io/external-dns/external-dns",
+        "ghcr.io/ipenguin/external-dns-openwrt-webhook",
+        "velero",
+        "velero/velero",
+        "velero/velero-plugin-for-aws",
+        "minio",
+        "harbor",
+        "gitea"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Never automerge minor or major updates",
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Gitea server bumps run DB migrations and are not automerged",
+      "matchDepNames": [
+        "docker.gitea.com/gitea"
+      ],
+      "automerge": false
+    },
+    {
+      "description": "Do not automerge updates the approver rates high",
+      "matchFileNames": [
+        ".gitea/**",
+        "scripts/**",
+        "renovate.json",
+        ".pre-commit-config.yaml",
+        ".ansible-lint",
+        ".yamllint",
+        ".gitleaks.toml",
+        ".gitleaksignore",
+        ".secrets.baseline",
+        "requirements-ci.*",
+        "roles/kubernetes/**",
+        "roles/crio/**",
+        "roles/cilium/**",
+        "roles/rook/**",
+        "roles/kube-vip/**",
+        "roles/openbao/**",
+        "roles/openbao-pi/**",
+        "openbao-cluster-init.yaml",
+        "openbao-pi-init.yaml",
+        "**/*openbao*",
+        "argo-apps/bootstrap/**",
+        "argo-apps/apps/renovate-approver/**"
+      ],
+      "automerge": false
     }
   ],
   "pre-commit": {

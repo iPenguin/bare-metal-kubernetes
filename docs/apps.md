@@ -475,7 +475,7 @@ never used for approval. If the reviewer is down the comment says
 evicts the oldest finished job when it would otherwise exceed 200
 entries.
 
-The Gitea team is Approvers, with access only on `bare-metal-kubernetes`;
+The Gitea team is Approvers; it needs read access on this repo.
 `svc_approver` is its only member and it is on master's approvals whitelist
 with Owners. The token has `write:issue`; the team has write on pulls and
 issues, which is enough to comment on any PR in this repo.
@@ -531,6 +531,29 @@ issues, which is enough to comment on any PR in this repo.
   set `REVIEWER_MODE=off` on ConfigMap `renovate-reviewer-config`, or set
   the reviewer Deployment `replicas: 0`. The Actions comment workflow is
   retired; its repo secret and variable were removed.
+- Auto-merge: patch, digest and pinDigest PRs (not minor or major, not
+  the Gitea server image, not kubelet-csr-approver, reflector,
+  external-dns, velero, minio, harbor or the Gitea chart, and not paths
+  the approver rates high) use Gitea platform automerge (`merge-commit`)
+  and wait for the required `pr-checks / *` statuses and 1 approval from
+  Approvers or Owners. Low PRs wait for the `svc_approver` approval.
+  Medium PRs get automerge queued too and merge the moment BrianM
+  approves them. High PRs wait for BrianM and are not automerged. The
+  48h release wait stays in the global Renovate config and is not
+  lowered here. This takes effect when it is merged on Gitea, because
+  Renovate reads Gitea; a Gitea merge still deploys nothing until it is
+  pulled and pushed to GitHub. Until the risk-gate exists, approval is
+  the deterministic floor only; the model rating is display-only
+  (shadow). A floor-Low PR can be approved and auto-merged even if the
+  model rating is not Low. Accepted risk: Gitea 28.4 marks approvals
+  stale asynchronously (go-gitea#39172; fix #39199 is not in 28.4), and
+  the required context `pr-checks / *` is satisfied by skipped `(push)`
+  statuses, so someone holding `svc_renovate` credentials could
+  force-push new content in the 1-4 s after an approval on a low PR and
+  have it auto-merged, including `.gitea/workflows` changes. Not done
+  yet: require the exact `(pull_request)` checks, or a separate merge
+  bot that checks the approval `commit_id` against the head, waits 5
+  minutes for the head to stay stable, and verifies the Actions run.
 - Local dry run (prints the would-be comments, posts nothing):
   `python3 argo-apps/apps/renovate-approver/renovate_review.py --dry-run --token-file <read-only token file>`.
   Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
