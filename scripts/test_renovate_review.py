@@ -1963,6 +1963,81 @@ class AutomergeModelGate(unittest.TestCase):
                             [value],
                         ))
 
+    UNSUPPORTED_GLOB_CHARS = set("{}()@+\\^")
+
+    @staticmethod
+    def _automerge_match_patterns(cfg):
+        """(rule index, key, pattern) for every match* list on a packageRule
+        that sets automerge. These are the lists the script mirrors."""
+        out = []
+        for i, rule in enumerate(cfg["packageRules"]):
+            if "automerge" not in rule:
+                continue
+            for key, value in rule.items():
+                if key.startswith("match") and isinstance(value, list):
+                    out.extend((i, key, v) for v in value if isinstance(v, str))
+        return out
+
+    @classmethod
+    def _unsupported_patterns(cls, entries):
+        bad = []
+        for i, key, pattern in entries:
+            body = pattern.lstrip("!")  # a leading ! is allowed
+            reasons = []
+            chars = sorted(cls.UNSUPPORTED_GLOB_CHARS & set(body))
+            if chars:
+                reasons.append("uses " + " ".join(chars))
+            if rr._is_renovate_regex(pattern):
+                reasons.append("is a /regex/ pattern")
+            if reasons:
+                bad.append(f"packageRules[{i}].{key}: {pattern!r} " + ", ".join(reasons))
+        return bad
+
+    def test_automerge_patterns_are_plain_globs(self):
+        import json
+        root = Path(__file__).resolve().parents[1]
+        cfg = json.loads((root / "renovate.json").read_text())
+        entries = self._automerge_match_patterns(cfg)
+        self.assertTrue(entries)
+        # The mirrored lists must be covered by this check.
+        mirrored = set(rr.AUTOMERGE_EXCLUDED_DEPS) | set(rr.AUTOMERGE_EXCLUDED_FILES)
+        self.assertTrue(mirrored <= {p for _, _, p in entries})
+        bad = self._unsupported_patterns(entries)
+        self.assertEqual(bad, [], "The script's matcher only mirrors Renovate for plain "
+                         "globs; unsupported automerge patterns:\n" + "\n".join(bad))
+
+    def test_plain_glob_check_flags_unsupported_syntax(self):
+        cases = ["{a,b}", "a(b)", "@(a|b)", "+(a)", "a\\*b", "^a", "/^harbor$/",
+                 "/harbor/i", "!/^harbor$/", "!(a|b)"]
+        for pattern in cases:
+            with self.subTest(pattern):
+                self.assertTrue(self._unsupported_patterns([(0, "matchDepNames", pattern)]))
+        for pattern in ["harbor", "!velero", "images/**", "requirements-ci.*", "**/*openbao*",
+                        "patch", "a/b", "!images/**"]:
+            with self.subTest(pattern):
+                self.assertEqual(self._unsupported_patterns([(0, "matchFileNames", pattern)]), [])
+
+    def test_invalid_regex_pattern_keeps_pr_eligible(self):
+        dep = rr.Dep("plexinc/pms-docker", "patch", "1.0.0", "1.0.1")
+        files = ["argo-apps/apps/plex/values.yaml"]
+        self.assertTrue(rr.automerge_eligible([dep], files))
+        with self.assertRaises(rr.PatternError):
+            rr.renovate_matches("plex", ["/(/"])
+        for attr, bad in (("AUTOMERGE_EXCLUDED_DEPS", ("harbor", "/(/")),
+                          ("AUTOMERGE_EXCLUDED_FILES", ("scripts/**", "/[/")),
+                          ("AUTOMERGE_EXCLUDED_DEPS", ("!/(/",)),
+                          ("AUTOMERGE_EXCLUDED_FILES", ("!/(?P<x>/",))):
+            with self.subTest(attr=attr, bad=bad):
+                with mock.patch.object(rr, attr, bad):
+                    self.assertTrue(rr.automerge_eligible([dep], files))
+        # A valid exclusion still excludes.
+        with mock.patch.object(rr, "AUTOMERGE_EXCLUDED_DEPS", ("/^plexinc/",)):
+            self.assertFalse(rr.automerge_eligible([dep], files))
+        # Minor updates are never eligible, even with a broken pattern.
+        with mock.patch.object(rr, "AUTOMERGE_EXCLUDED_DEPS", ("/(/",)):
+            self.assertFalse(rr.automerge_eligible(
+                [rr.Dep("plexinc/pms-docker", "minor", "1.0.0", "1.1.0")], files))
+
     def test_script_exclusions_match_renovate_json(self):
         import json
         root = Path(__file__).resolve().parents[1]

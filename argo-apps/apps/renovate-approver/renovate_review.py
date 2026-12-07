@@ -1156,6 +1156,10 @@ def minimatch(path: str, pattern: str) -> bool:
     return rec(0, 0)
 
 
+class PatternError(ValueError):
+    """An automerge exclusion pattern the script's matcher cannot evaluate."""
+
+
 def _is_renovate_regex(pattern: str) -> bool:
     body = pattern[1:] if pattern.startswith("!") else pattern
     return body.startswith("/") and (body.endswith("/") or body.endswith("/i"))
@@ -1172,7 +1176,10 @@ def _one_pattern(value: str, pattern: str) -> bool:
     if _is_renovate_regex(pattern):
         flags = re.I if body.endswith("/i") else 0
         inner = body[1:-2] if body.endswith("/i") else body[1:-1]
-        hit = re.search(inner, value, flags) is not None
+        try:
+            hit = re.search(inner, value, flags) is not None
+        except re.error as exc:
+            raise PatternError(f"invalid regex pattern {pattern!r}: {exc}") from exc
     else:
         hit = minimatch(value, body)
     return (not hit) if negated else hit
@@ -1205,7 +1212,8 @@ def automerge_eligible(deps: list[Dep], files: list[str]) -> bool:
 
     Eligible only if there is at least one dep and every dep is patch,
     digest or pinDigest, and no dep or changed file is excluded. Unknown
-    update types are not eligible. If we cannot tell an exclusion matched,
+    update types are not eligible. If an exclusion pattern cannot be
+    evaluated (for example an invalid /regex/, which raises PatternError),
     the PR stays eligible, which requires model-Low before approval.
     """
     if not deps:
@@ -1213,11 +1221,16 @@ def automerge_eligible(deps: list[Dep], files: list[str]) -> bool:
     for dep in deps:
         if dep.update.lower() not in AUTOMERGE_UPDATE_TYPES:
             return False
-        if _name_excluded(dep.name):
-            return False
-    for path in files:
-        if renovate_matches(path, AUTOMERGE_EXCLUDED_FILES):
-            return False
+    try:
+        for dep in deps:
+            if _name_excluded(dep.name):
+                return False
+        for path in files:
+            if renovate_matches(path, AUTOMERGE_EXCLUDED_FILES):
+                return False
+    except (PatternError, re.error):
+        # Cannot tell whether an exclusion matched: fail safe, treat as eligible.
+        return True
     return True
 
 
