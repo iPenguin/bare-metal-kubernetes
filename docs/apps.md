@@ -109,30 +109,55 @@ replica; the worker registers as `agent-box` and works in a clone of
   The CLI has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its
   sha256 by hand from `https://cursor.com/install`, at least 48h after its
   release, and check the tarball hash from a second network (not the one that
-  produced the pin) before committing.
+  produced the pin) before committing. Renovate PRs for
+  `harbor.clt.milco.casa/homelab/*` get a `risk-floor/high` label.
+  `allowedVersions` limits `ai-base` to `YYYYMMDD` and `agent-box` to
+  `<cli version>-<yyyymmddHHMM>`, so the `unpinned` placeholder is not a
+  proposed version.
 - Probes use `/healthz` on 8080; `/readyz` returns 503 while a session runs.
   `--idle-release-timeout=0` keeps the worker registered.
 
 ### Admin prerequisites
 
-Not in git; an owner does these before the first scale-up.
+Not in git; an owner does these before the first scale-up. Harbor tag
+immutability and the scoped robot are mandatory before `replicas: 1` and
+must be confirmed in the Harbor UI.
 
 - Gitea: user `svc_agentbox` (defined in `hosts/group_vars/all/lldap.yaml`, so
   it needs the lldap role applied and a Gitea sign-in), alone in its own team
   with write on `bare-metal-kubernetes` only (not Bots, which has write on other
-  repos). Add the signing key's public half to it as an SSH key and verify it.
-  Mint a token scoped `write:repository` and `write:issue`.
+  repos). Add the signing key's public half to it as an SSH key and verify it;
+  Gitea shows commit signatures as verified only after that verification.
+  Mint a token scoped `write:repository` and `write:issue`, with an expiry
+  (90 days or less).
+- `renovate/**` push protection (read 2026-12-06, America/New_York): the rule
+  has push-whitelist on, and the whitelist is team Renovate only.
+  `svc_agentbox` is not on it, so it cannot push to `renovate/**`. Re-check
+  if that rule changes.
 - Gitea branch protection (Owners-only push) on master of
   `external-dns-openwrt-webhook` and `footlamp`, which Bots can still push to.
-- Harbor: tag immutability on `homelab/agent-box` (all tags) and on
-  `homelab/ai-base` for dated tags only (rule `2*`; `latest` is still pushed on
-  every build). A same-day `ai-base` rebuild then fails to push its dated tag;
-  re-run it the next day. Replace the shared push robot with one scoped to the
-  projects it pushes.
-- A branch pushed to this repo can carry its own `on: push` workflow on
-  `docker-build` with the Harbor secrets; `check-runner-labels.py` only guards
-  PRs. Immutable tags, the digest pins in `argo-apps/apps/ai/*.yaml` and the
-  scoped robot limit what such a run can overwrite.
+- Harbor (confirm in the UI before `replicas: 1`):
+  - Tag immutability on `homelab/agent-box` (all tags) and on
+    `homelab/ai-base` for dated tags only (rule `2*`; `latest` is still pushed
+    on every build). A same-day `ai-base` rebuild then fails to push its dated
+    tag; re-run it the next day.
+  - A push robot scoped only to `homelab/agent-box` and `homelab/ai-base`.
+    Confirm in the UI that this robot cannot delete immutable tags.
+- The Harbor robot credentials (`HARBOR_USERNAME`, `HARBOR_PASSWORD`) are org
+  Actions secrets. Any branch workflow in a repo those secrets are available
+  to can read them. `check-runner-labels.py` only guards pull-request
+  workflows in this repo. Immutable tags, the digest pins in
+  `argo-apps/apps/ai/*.yaml` and the scoped robot limit what such a run can
+  overwrite.
+
+### Alternative: fork model
+
+Instead of giving `svc_agentbox` write on this repo, the worker can clone a
+fork it owns, push branches there, and open PRs against
+`bare-metal-kubernetes`. That keeps org Actions secrets, the `docker-build`
+runner (registered only to this repo), and write on this repo out of the pod.
+Not implemented; an option if the residual `on: push` workflow risk is
+unacceptable.
 
 ### Grok Build key
 
@@ -168,11 +193,13 @@ Bring-up order:
    CRI-O. Before that it skips; `-e crio_gvisor_enabled=true` forces it. Run it
    on one worker first (`--limit w1.clt.milco.casa`); `crio status config`
    should show the runsc runtime.
-3. Do the admin prerequisites and fill the OpenBao keys.
+3. Do the admin prerequisites and fill the OpenBao keys. Confirm Harbor
+   immutability and the scoped robot in the Harbor UI, including that the
+   robot cannot delete immutable tags, before the next step.
 4. After the `agent-box` workflow pushes an image, set both image refs in
    `statefulset.yaml` to `<tag>@sha256:<digest>` from its log (they ship as an
    all-zero digest that cannot pull) and set `replicas: 1` (it ships at 0).
-   Never scale with a bare tag.
+   Never scale with a bare tag, and not before the Harbor checks in step 3.
 5. The worker appears under My Machines in the Grok Build agent picker.
 
 If the pod is suspect (prompt injection, odd pushes): delete it
