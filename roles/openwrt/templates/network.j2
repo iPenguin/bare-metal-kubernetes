@@ -29,7 +29,10 @@ config interface '{{ iface.name }}'
 	{% if iface.ip6prefix is defined %}option ip6prefix '{{ iface.ip6prefix }}'{% endif +%}
 	{% if iface.private_key is defined %}option private_key '{{ iface.private_key }}'{% endif +%}
 	{% if iface.listen_port is defined %}option listen_port '{{ iface.listen_port }}'{% endif +%}
-	{% if iface.dns_servers is defined -%}
+{% if iface.proto == 'wireguard' and proton_vpn_enabled | bool %}
+	option fwmark '{{ proton_vpn_wan_mark }}'
+{% endif %}
+	{% if iface.dns_servers is defined and not (iface.name == 'wan6' and proton_vpn_enabled | bool) -%}
 	{% for dns_server in iface.dns_servers %}list dns '{{ dns_server }}'
 	{% endfor %}
 	{%- endif +%}
@@ -49,3 +52,63 @@ config wireguard_{{ iface.name }}
 
 {% endfor %}
 {% endfor %}
+{% if proton_vpn_enabled | bool %}
+
+config interface '{{ proton_vpn_interface }}'
+	option proto 'wireguard'
+	option private_key '{{ proton_vpn_private_key }}'
+	option mtu '{{ proton_vpn_mtu }}'
+	option fwmark '{{ proton_vpn_wan_mark }}'
+	option ip4table '{{ proton_vpn_table }}'
+	list addresses '{{ proton_vpn_address }}'
+
+config wireguard_{{ proton_vpn_interface }}
+	option description 'Proton VPN'
+	option public_key '{{ proton_vpn_server_public_key }}'
+	option endpoint_host '{{ proton_vpn_endpoint }}'
+	option endpoint_port '{{ proton_vpn_endpoint_port }}'
+	list allowed_ips '0.0.0.0/0'
+	option route_allowed_ips '1'
+	option persistent_keepalive '25'
+
+config rule 'proton_wan_mark'
+	option priority '900'
+	option mark '{{ proton_vpn_wan_mark }}'
+	option lookup 'main'
+
+config rule 'proton_wan_bound'
+	option priority '910'
+	option out 'wan'
+	option lookup 'main'
+
+{% for src in proton_vpn_bypass_sources %}
+config rule 'proton_bypass_src_{{ loop.index }}'
+	option priority '920'
+	option src '{{ src }}'
+	option lookup 'main'
+
+{% endfor %}
+{% for dest in proton_vpn_bypass_destinations %}
+config rule 'proton_bypass_dest_{{ loop.index }}'
+	option priority '930'
+	option dest '{{ dest }}'
+	option lookup 'main'
+
+{% endfor %}
+config rule 'proton_local_routes'
+	option priority '1000'
+	option lookup 'main'
+	option suppress_prefixlength '0'
+
+{% for src in proton_vpn_sources %}
+config rule 'proton_src_{{ loop.index }}'
+	option priority '1100'
+	option src '{{ src }}'
+	option lookup '{{ proton_vpn_table }}'
+
+{% endfor %}
+config rule 'proton_router'
+	option priority '1110'
+	option in 'loopback'
+	option lookup '{{ proton_vpn_table }}'
+{% endif %}

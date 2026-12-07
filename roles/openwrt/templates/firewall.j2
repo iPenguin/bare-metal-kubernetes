@@ -107,9 +107,44 @@ config rule
 	option proto 'esp'
 	option target 'ACCEPT'
 
+{% if proton_vpn_enabled | bool %}
+config zone
+	option name 'proton'
+	option input 'REJECT'
+	option output 'ACCEPT'
+	option forward 'REJECT'
+	option masq '1'
+	option mtu_fix '1'
+	list network '{{ proton_vpn_interface }}'
+
+config forwarding
+	option src 'lan'
+	option dest 'proton'
+
+{% for src in proton_vpn_bypass_sources %}
+config rule
+	option name 'Proton-bypass-src-{{ loop.index }}'
+	option src 'lan'
+	option dest 'wan'
+	option src_ip '{{ src }}'
+	option target 'ACCEPT'
+
+{% endfor %}
+{% for dest in proton_vpn_bypass_destinations %}
+config rule
+	option name 'Proton-bypass-dest-{{ loop.index }}'
+	option src 'lan'
+	option dest 'wan'
+	option dest_ip '{{ dest }}'
+	option target 'ACCEPT'
+
+{% endfor %}
+{% endif %}
+{% if not (proton_vpn_enabled | bool and proton_vpn_kill_switch | bool) %}
 config forwarding
 	option src 'lan'
 	option dest 'wan'
+{% endif %}
 
 config rule
 	option name 'Allow-WireGuard'
