@@ -1,6 +1,6 @@
 [user]
-	name = svc_grokbot
-	email = grokbot@milco.casa
+	name = svc_agentbox
+	email = svc_agentbox@clt.milco.casa
 	signingkey = /secrets/signing/private-key
 [gpg]
 	format = ssh
@@ -9,6 +9,6 @@
 [tag]
 	gpgsign = true
 [credential "https://git.clt.milco.casa"]
-	helper = "!f() { test \"$1\" = get && printf 'username=svc_grokbot\\npassword=%s\\n' \"$(cat /secrets/gitea/token)\"; }; f"
+	helper = "!f() { test \"$1\" = get && printf 'username=svc_agentbox\\npassword=%s\\n' \"$(cat /secrets/gitea/token)\"; }; f"
 [init]
 	defaultBranch = master

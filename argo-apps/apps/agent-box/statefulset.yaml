@@ -1,7 +1,9 @@
 ---
 # Grok Build worker (My Machines) for homelab agents. docs/apps.md, Agent box.
-# Ships at replicas: 0. Scale to 1 in git once the image is built and pinned
-# by digest, the OpenBao keys exist and the workers run CRI-O 1.37+ with gVisor.
+# Ships at replicas: 0. Before scaling to 1, replace BOTH image refs (they are
+# an all-zero digest that cannot pull) with the dated <tag>@sha256:<digest> that
+# the agent-box workflow printed, and have the OpenBao keys and CRI-O 1.37+ with
+# gVisor in place.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -39,7 +41,7 @@ spec:
       initContainers:
         # --worker-dir must be a git checkout with a remote. Clone once onto the PVC.
         - name: clone
-          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9
+          image: harbor.clt.milco.casa/homelab/agent-box:unpinned@sha256:0000000000000000000000000000000000000000000000000000000000000000
           imagePullPolicy: IfNotPresent
           command:
             - /bin/bash
@@ -82,7 +84,7 @@ spec:
               readOnly: true
       containers:
         - name: worker
-          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9
+          image: harbor.clt.milco.casa/homelab/agent-box:unpinned@sha256:0000000000000000000000000000000000000000000000000000000000000000
           imagePullPolicy: IfNotPresent
           args:
             - worker

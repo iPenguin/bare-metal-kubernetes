@@ -1,9 +1,10 @@
 ---
 # Release gitea-actions-build, layered on actions-values.yaml. Registered to
 # homelab/bare-metal-kubernetes only, with the single label docker-build, for
-# ai-base: its jobs get the dind socket and the Harbor push credentials.
+# the image-build workflows ai-base.yaml and agent-box.yaml: their jobs get the
+# dind socket and the Harbor push credentials.
 # Never point a pull_request job at docker-build; scripts/check-runner-labels.py
-# fails pr-checks if any workflow but ai-base.yaml uses it.
+# fails pr-checks if any other workflow uses it.
 existingSecret: gitea-runner-build-token
 existingSecretKey: token
 

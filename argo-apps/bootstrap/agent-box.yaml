@@ -16,8 +16,11 @@ spec:
       kind: Namespace
       name: agent-box
     - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: agent-box-read
+    - group: rbac.authorization.k8s.io
       kind: ClusterRoleBinding
-      name: agent-box-view
+      name: agent-box-read
   namespaceResourceWhitelist:
     - group: ''
       kind: ConfigMap

@@ -1,7 +1,7 @@
 # Builds images/agent-box and pushes it to Harbor as
-# harbor.clt.milco.casa/homelab/agent-box:<CURSOR_AGENT_VERSION> and
-# :<CURSOR_AGENT_VERSION>-<yyyymmdd>. The StatefulSet pins the dated tag@digest
-# by hand after a build (docs/apps.md, Agent box).
+# harbor.clt.milco.casa/homelab/agent-box:<CURSOR_AGENT_VERSION>-<yyyymmddHHMM>,
+# a tag that is never pushed twice so Harbor can make the repo immutable. The
+# StatefulSet pins tag@digest by hand after a build (docs/apps.md, Agent box).
 #
 # Same runner and Harbor secrets (HARBOR_USERNAME, HARBOR_PASSWORD) as ai-base.yaml.
 ---
@@ -58,7 +58,7 @@ jobs:
           REVISION: ${{ github.sha }}
         run: |
           kubectl_version=$(sed -n 's/^kubernetes_version: *//p' hosts/group_vars/all/versions.yaml)
-          tag="${CURSOR_AGENT_VERSION}-$(date -u +%Y%m%d)"
+          tag="${CURSOR_AGENT_VERSION}-$(date -u +%Y%m%d%H%M)"
           docker build \
             --pull \
             --provenance=false \
@@ -72,9 +72,7 @@ jobs:
             --build-arg "CURSOR_AGENT_SHA256=$CURSOR_AGENT_SHA256" \
             --label "org.opencontainers.image.source=$SOURCE_URL" \
             --label "org.opencontainers.image.revision=$REVISION" \
-            --tag "$IMAGE:$CURSOR_AGENT_VERSION" \
             --tag "$IMAGE:$tag" \
             .
-          docker push "$IMAGE:$CURSOR_AGENT_VERSION"
           docker push "$IMAGE:$tag"
           docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$tag"

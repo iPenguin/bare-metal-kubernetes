@@ -46,6 +46,7 @@
   StatefulSets (`RespectIgnoreDifferences=true` in `argo-apps/appsets/ai.yaml`).
   `kubectl scale -n ai deploy/<name> --replicas=N` survives Argo auto-sync.
 - New workloads still start at the replica count in git (usually 1).
+- The Deployments pin `ai-base` as `<yyyymmdd>@sha256:<digest>`, not `:latest`, so a push to `latest` changes nothing live. After an `ai-base` build, bump the tag and digest in each `argo-apps/apps/ai/*.yaml` by hand (digest: `docker manifest inspect` or the registry's `Docker-Content-Digest` header; the project is public to read).
 - Open WebUI has a PDB (`minAvailable: 1`): scaling to 0 works, but while it runs it blocks node drains.
 
 ### GPUs
@@ -86,44 +87,99 @@ replica; the worker registers as `agent-box` and works in a clone of
 `homelab/bare-metal-kubernetes` on a 20Gi `ceph-block` PVC (`/workspace`).
 
 - Isolation: RuntimeClass `gvisor` (runsc), restricted PSS, non-root, read-only
-  root filesystem, no capabilities. RBAC is ClusterRole `view` (no Secrets, no
-  writes); applies, playbook runs and merges stay with a human. No SSH keys or
-  vault password in the pod.
+  root filesystem, no capabilities. No SSH keys or vault password in the pod.
+- RBAC: ClusterRole `agent-box-read`, get/list/watch only, on pods, services,
+  endpointslices, events, PVCs, Deployments, StatefulSets, DaemonSets,
+  ReplicaSets, Jobs, CronJobs, Ingresses, NetworkPolicies,
+  CiliumNetworkPolicies, Argo CD Applications and ExternalSecrets. No Secrets,
+  ConfigMaps or `pods/log`; add them per namespace with a RoleBinding to a Role
+  when needed. Applies, playbook runs and merges stay with a human.
 - Egress (CiliumNetworkPolicy `agent-box`): DNS for the listed names only,
   Gitea and Harbor via Traefik, the API server, Ollama (POST `/api/chat`) and
   the Grok Build worker hosts. No chart repos, PyPI or GitHub: networked checks
-  (`validate_argo_apps.py`) run in pr-checks. No ingress.
-- Git: commits as `svc_grokbot`, SSH-signed (`gpg.format=ssh`). Gitea auth is a
+  (`validate_argo_apps.py`) run in pr-checks. No ingress. This is not an
+  exfiltration barrier: `toFQDNs` on S3 and CDN hostnames allows the resolved
+  IPs, which other tenants' buckets share, and Gitea itself accepts pushes.
+- Git: commits as `svc_agentbox`, SSH-signed (`gpg.format=ssh`). Gitea auth is a
   credential helper reading the mounted token. Ollama is `$OLLAMA_HOST`.
 - Image: `images/agent-box` (python slim, git, kubectl at `kubernetes_version`,
   helm, kubeconform, the pr-checks lint tools, Grok Build CLI), built by
-  `.gitea/workflows/agent-box.yaml` on `docker-build` on push to master. The CLI
-  has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its sha256 by
-  hand from `https://cursor.com/install`.
+  `.gitea/workflows/agent-box.yaml` on `docker-build` on push to master. Each
+  build pushes one new tag, `<cli version>-<yyyymmddHHMM>`, and prints its digest.
+  The CLI has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its
+  sha256 by hand from `https://cursor.com/install`, at least 48h after its
+  release, and check the tarball hash from a second network (not the one that
+  produced the pin) before committing.
 - Probes use `/healthz` on 8080; `/readyz` returns 503 while a session runs.
   `--idle-release-timeout=0` keeps the worker registered.
 
+### Admin prerequisites
+
+Not in git; an owner does these before the first scale-up.
+
+- Gitea: user `svc_agentbox` (defined in `hosts/group_vars/all/lldap.yaml`, so
+  it needs the lldap role applied and a Gitea sign-in), alone in its own team
+  with write on `bare-metal-kubernetes` only (not Bots, which has write on other
+  repos). Add the signing key's public half to it as an SSH key and verify it.
+  Mint a token scoped `write:repository` and `write:issue`.
+- Gitea branch protection (Owners-only push) on master of
+  `external-dns-openwrt-webhook` and `footlamp`, which Bots can still push to.
+- Harbor: tag immutability on `homelab/agent-box` (all tags) and on
+  `homelab/ai-base` for dated tags only (rule `2*`; `latest` is still pushed on
+  every build). A same-day `ai-base` rebuild then fails to push its dated tag;
+  re-run it the next day. Replace the shared push robot with one scoped to the
+  projects it pushes.
+- A branch pushed to this repo can carry its own `on: push` workflow on
+  `docker-build` with the Harbor secrets; `check-runner-labels.py` only guards
+  PRs. Immutable tags, the digest pins in `argo-apps/apps/ai/*.yaml` and the
+  scoped robot limit what such a run can overwrite.
+
+### Grok Build key
+
+The worker needs a personal key (My Machines takes nothing else; service
+account keys only start pool workers, an Enterprise feature). Its permissions
+cap what the key can do, not what it spends: the docs describe no per-key
+spend cap. Spend is limited by the account's monthly additional usage limit
+(Spending caps, `docs.grok.com/x-subscription/spending-caps`); set it.
+
+- Create a fine-grained key just for this pod: name `agent-box`, only the
+  permission "Sign in to the Cursor CLI and SDK", expiry 30 days
+  (`docs.grok.com/build/agents-window/security/api-keys`). Agent shells
+  inherit `CURSOR_API_KEY`, so never reuse your everyday key.
+- Rotate: **Rotate key** in Grok Dashboard > API Keys (the old secret stops
+  at once), write the new one to `kv/apps/agent-box/grok-build-api-key`, then
+  restart the pod (`kubectl -n agent-box delete pod agent-box-0`); the env var
+  is read at pod start. Do this every 30 days and whenever the pod is suspect.
+  Check "Last used" and the key's audit log for use you don't recognise.
+- Later option: short-lived user-scoped tokens (`POST /v1/sub-tokens`, 1 hour,
+  read with `--auth-token-file`) need an Enterprise service account key.
+
 OpenBao keys (`kv/apps/agent-box/...`):
-- `grok-build-api-key`, key `api-key`: personal user API key (Grok Dashboard >
-  API Keys; My Machines needs a Premium+ plan).
-- `gitea-token`, key `token`: a svc_grokbot token for this pod,
-  `write:repository` and `write:issue`.
-- `signing-key`, key `private-key`: OpenSSH ed25519 key, no passphrase. Add the
-  public key to svc_grokbot in Gitea and verify it.
+- `grok-build-api-key`, key `api-key`: the key above.
+- `gitea-token`, key `token`: the `svc_agentbox` token.
+- `signing-key`, key `private-key`: OpenSSH ed25519 key, no passphrase.
 
 Bring-up order:
 1. Upgrade Kubernetes and CRI-O to 1.37 (gVisor's CRI-O guide needs 1.37+).
 2. `ansible-playbook run.yaml --tags crio`: with `crio_version` >= 1.37 the crio
-   role installs gVisor (`gvisor_version`) on workers under
-   `/opt/gvisor/<version>` and adds runtime `runsc` (`/etc/crio/runsc.toml`,
-   `/etc/crio/crio.conf.d/20-gvisor.conf`), restarting CRI-O. Before that it
-   skips; `-e crio_gvisor_enabled=true` forces it. Run it on one worker first
-   (`--limit w1.clt.milco.casa`); `crio status config` should show the runsc runtime.
-3. Fill the OpenBao keys.
-4. After the `agent-box` workflow pushes an image, pin
-   `<version>-<yyyymmdd>@sha256:...` in `statefulset.yaml` and set `replicas: 1`
-   (it ships at 0).
+   role installs gVisor (`gvisor_version`, checked against `gvisor_sha256`) on
+   workers under `/opt/gvisor/<version>` and adds runtime `runsc`
+   (`/etc/crio/runsc.toml`, `/etc/crio/crio.conf.d/20-gvisor.conf`), restarting
+   CRI-O. Before that it skips; `-e crio_gvisor_enabled=true` forces it. Run it
+   on one worker first (`--limit w1.clt.milco.casa`); `crio status config`
+   should show the runsc runtime.
+3. Do the admin prerequisites and fill the OpenBao keys.
+4. After the `agent-box` workflow pushes an image, set both image refs in
+   `statefulset.yaml` to `<tag>@sha256:<digest>` from its log (they ship as an
+   all-zero digest that cannot pull) and set `replicas: 1` (it ships at 0).
+   Never scale with a bare tag.
 5. The worker appears under My Machines in the Grok Build agent picker.
+
+If the pod is suspect (prompt injection, odd pushes): delete it
+(`kubectl -n agent-box delete pod agent-box-0`; the replacement gets a new
+service account token, which invalidates the old one), then revoke the Gitea
+token and the Grok Build key and replace the signing key. Delete stray
+branches the account pushed.
 
 Not deployed: kagent and Agent Substrate. Both need Kubernetes 1.37, a
 PostgreSQL 15+ the charts don't provide, and CA/JWT pools made imperatively with

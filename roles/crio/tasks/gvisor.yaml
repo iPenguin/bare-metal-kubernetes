@@ -1,6 +1,7 @@
 ---
 # gVisor (runsc) as an extra CRI-O runtime, handler `runsc` for RuntimeClass
-# `gvisor`. Follows gvisor.dev/docs/user_guide/containerd/crio/. Each release
+# `gvisor`. Follows gvisor.dev/docs/user_guide/containerd/crio/. The tarball is
+# checked against the pinned gvisor_sha256. Each release
 # unpacks to its own directory; the configs point at it, so a version bump
 # rewrites them and restarts CRI-O. Old release directories are left behind.
 
@@ -25,7 +26,7 @@
     owner: root
     group: root
     mode: "0644"
-    checksum: "sha256:https://github.com/google/gvisor/releases/download/release-{{ gvisor_version }}/SHA256SUMS"
+    checksum: "sha256:{{ gvisor_sha256 }}"
   register: crio_gvisor_download
   # In --check a new release directory is not created, so there is nowhere to download to.
   when: not (ansible_check_mode and crio_gvisor_dir_state is changed)

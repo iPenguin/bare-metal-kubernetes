@@ -4,7 +4,7 @@ kind: Kustomization
 namespace: agent-box
 resources:
   - serviceaccount.yaml
-  - clusterrolebinding.yaml
+  - rbac.yaml
   - external-secret.yaml
   - network-policy.yaml
   - statefulset.yaml
