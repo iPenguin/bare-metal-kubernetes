@@ -478,9 +478,9 @@ entries.
 The Gitea team is Approvers; it needs read access on this repo.
 `svc_approver` is its only member and it is on master's approvals whitelist
 with Owners. The token has `write:issue`; the team has write on pulls and
-issues, which is enough to comment on any PR in this repo. Approvers also
-has code read and pulls/issues write on other repos in the org; scope it
-there.
+issues, which is enough to comment on any PR in this repo. Approvers has
+code read and pulls/issues write on bare-metal-kubernetes,
+external-dns-openwrt-webhook and app repos in the org.
 
 - Gate (approval only; commenting does not require it): open, non-draft PR
   by `svc_renovate` from a `renovate/*` branch of this repo, every commit

@@ -1879,6 +1879,90 @@ class AutomergeModelGate(unittest.TestCase):
     def model_reply(self, *a, **k):
         return Approve.model_reply(self, *a, **k)
 
+    def test_renovate_pattern_semantics(self):
+        # Encoded from Renovate string-pattern-matching:
+        # globs are case-insensitive; /regex/ is case-sensitive unless /i;
+        # leading ! negates; within one list, positives are OR and negatives are AND;
+        # a lone * matches everything.
+        cases = [
+            ("glob exact, case differs", "Harbor", ["harbor"], True),
+            ("glob star", "docker.io/library/busybox", ["docker.io/library/*"], True),
+            ("glob star does not cross slash", "a/b/c", ["a/*"], False),
+            ("glob ** crosses slash", "harbor.clt.milco.casa/homelab/ai-base",
+             ["harbor.clt.milco.casa/homelab/**"], True),
+            ("regex case sensitive miss", "Harbor", ["/^harbor$/"], False),
+            ("regex case sensitive hit", "harbor", ["/^harbor$/"], True),
+            ("regex i flag", "HARBOR", ["/^harbor$/i"], True),
+            ("negated glob", "velero", ["!velero"], False),
+            ("negated glob other name", "plex", ["!velero"], True),
+            ("positive plus negative", "abc", ["/^abc/", "!/^abcd/"], True),
+            ("positive plus negative excludes", "abcd", ["/^abc/", "!/^abcd/"], False),
+            ("only negative regex", "test", ["!/test2/"], True),
+            ("only negative regex hits", "test", ["!/test/"], False),
+            ("star matches slashes", "a/b", ["*"], True),
+        ]
+        for name, value, patterns, want in cases:
+            with self.subTest(name):
+                self.assertEqual(rr.renovate_matches(value, patterns), want)
+
+    def test_busybox_is_excluded_from_automerge(self):
+        self.assertIn("docker.io/library/busybox", rr.AUTOMERGE_EXCLUDED_DEPS)
+        self.assertFalse(rr.automerge_eligible(
+            [rr.Dep("docker.io/library/busybox", "digest", "1.38.0", "1.38.1")],
+            ["argo-apps/apps/gitea/actions-values.yaml"],
+        ))
+
+    def test_matches_renovate_oracle(self):
+        # Every (patterns, value) pair evaluated by Renovate 44.227.4's own
+        # matchRegexOrGlobList (scripts/renovate_match_oracle.py).
+        import renovate_match_oracle as oracle
+        checked = 0
+        for patterns, bits in oracle.ORACLE:
+            self.assertEqual(len(bits), len(oracle.VALUES))
+            for value, bit in zip(oracle.VALUES, bits):
+                renovate = bit == "1"
+                script = rr.renovate_matches(value, patterns)
+                checked += 1
+                with self.subTest(patterns=patterns, value=value):
+                    # The script must exclude whenever Renovate would ...
+                    if renovate:
+                        self.assertTrue(script)
+                    # ... and must agree exactly on these cases.
+                    self.assertEqual(script, renovate)
+        self.assertGreater(checked, 2000)
+
+    def test_automerge_eligibility_follows_renovate_oracle(self):
+        # Drive the eligibility check itself: a patch/digest dep whose name
+        # Renovate's exclusion list matches must not be automerge-eligible,
+        # and a changed file Renovate's file exclusions match must not be.
+        import json
+        import renovate_match_oracle as oracle
+        root = Path(__file__).resolve().parents[1]
+        cfg = json.loads((root / "renovate.json").read_text())
+        dep_pats, file_pats = [], []
+        for rule in cfg["packageRules"]:
+            if rule.get("automerge") is False:
+                dep_pats += rule.get("matchDepNames") or []
+                dep_pats += rule.get("matchPackageNames") or []
+                file_pats += rule.get("matchFileNames") or []
+        for patterns, bits in oracle.ORACLE:
+            for value, bit in zip(oracle.VALUES, bits):
+                if bit != "1":
+                    continue
+                if all(p in dep_pats for p in patterns):
+                    for update in ("patch", "digest", "pinDigest"):
+                        with self.subTest(dep=value, patterns=patterns, update=update):
+                            self.assertFalse(rr.automerge_eligible(
+                                [rr.Dep(value, update, "1.0.0", "1.0.1")],
+                                ["argo-apps/apps/plex/values.yaml"],
+                            ))
+                if all(p in file_pats for p in patterns):
+                    with self.subTest(file=value, patterns=patterns):
+                        self.assertFalse(rr.automerge_eligible(
+                            [rr.Dep("plexinc/pms-docker", "patch", "1.0.0", "1.0.1")],
+                            [value],
+                        ))
+
     def test_script_exclusions_match_renovate_json(self):
         import json
         root = Path(__file__).resolve().parents[1]

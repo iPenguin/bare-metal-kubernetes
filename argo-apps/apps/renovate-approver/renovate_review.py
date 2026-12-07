@@ -1066,6 +1066,7 @@ AUTOMERGE_EXCLUDED_DEPS = (
     "docker.gitea.com/runner",
     "docker.gitea.com/runner-images",
     "docker.io/library/docker",
+    "docker.io/library/busybox",
     "quay.io/oauth2-proxy/oauth2-proxy",
     "harbor.clt.milco.casa/homelab/**",
 )
@@ -1107,32 +1108,96 @@ def _is_partial(result: dict) -> bool:
     return False
 
 
+def _bad_dot(segments: list[str]) -> bool:
+    return any(seg in (".", "..") for seg in segments)
+
+
+def _segment_match(seg: str, pattern: str) -> bool:
+    """Match one path segment. Unlike fnmatch, a '*' in the pattern never
+    matches an empty segment, '.' or '..' (minimatch starTestDot)."""
+    if seg in ("", ".", "..") and "*" in pattern:
+        return False
+    if seg in (".", "..") and set(pattern) == {"?"}:
+        return False
+    return fnmatch.fnmatchcase(seg, pattern)
+
+
 def minimatch(path: str, pattern: str) -> bool:
-    """Path glob with ** (Renovate matchFileNames / matchPackageNames)."""
-    p, s = pattern.split("/"), path.split("/")
+    """Glob matched the way Renovate does (minimatch, dot: true, nocase: true).
+
+    A '**' path segment spans directories. A trailing '**' must consume at
+    least one segment, so 'images/**' matches 'images/x' and 'images/' but
+    not 'images'. A leading or middle '**' may consume nothing. '.' and '..'
+    segments are never crossed by '**'.
+    """
+    p, s = pattern.lower().split("/"), path.lower().split("/")
+    # minimatch lets a pattern that does not end in '/' or a trailing '**'
+    # match a path with trailing slashes: '**/x' matches 'x/'.
+    if not pattern.endswith("/") and p[-1] != "**":
+        while len(s) > 1 and s[-1] == "":
+            s.pop()
 
     def rec(i: int, j: int) -> bool:
         if i == len(p):
             return j == len(s)
         if p[i] == "**":
-            if i == len(p) - 1:
-                return True
-            return any(rec(i + 1, k) for k in range(j, len(s) + 1))
+            if all(seg == "**" for seg in p[i:]):
+                return j < len(s) and not _bad_dot(s[j:])
+            for k in range(j, len(s) + 1):
+                if _bad_dot(s[j:k]):
+                    break
+                if rec(i + 1, k):
+                    return True
+            return False
         if j == len(s):
             return False
-        return fnmatch.fnmatchcase(s[j], p[i]) and rec(i + 1, j + 1)
+        return _segment_match(s[j], p[i]) and rec(i + 1, j + 1)
 
     return rec(0, 0)
 
 
+def _is_renovate_regex(pattern: str) -> bool:
+    body = pattern[1:] if pattern.startswith("!") else pattern
+    return body.startswith("/") and (body.endswith("/") or body.endswith("/i"))
+
+
+def _one_pattern(value: str, pattern: str) -> bool:
+    """One Renovate pattern. Leading ! negates. /re/ is regex, else glob."""
+    if pattern == "*":
+        return True
+    # minimatch toggles negation for every leading '!': '!!x' is 'x'.
+    stripped = pattern.lstrip("!")
+    negated = (len(pattern) - len(stripped)) % 2 == 1
+    body = stripped
+    if _is_renovate_regex(pattern):
+        flags = re.I if body.endswith("/i") else 0
+        inner = body[1:-2] if body.endswith("/i") else body[1:-1]
+        hit = re.search(inner, value, flags) is not None
+    else:
+        hit = minimatch(value, body)
+    return (not hit) if negated else hit
+
+
+def renovate_matches(value: str, patterns: tuple[str, ...] | list[str]) -> bool:
+    """Renovate matchRegexOrGlobList.
+
+    If any positive pattern exists, at least one must match. Every negative
+    pattern must match (i.e. the value must not hit the negated pattern).
+    An empty list does not match.
+    """
+    if not patterns:
+        return False
+    positive = [p for p in patterns if not p.startswith("!")]
+    negative = [p for p in patterns if p.startswith("!")]
+    if positive and not any(_one_pattern(value, p) for p in positive):
+        return False
+    if negative and not all(_one_pattern(value, p) for p in negative):
+        return False
+    return True
+
+
 def _name_excluded(name: str) -> bool:
-    for pattern in AUTOMERGE_EXCLUDED_DEPS:
-        if "**" in pattern or "*" in pattern:
-            if minimatch(name, pattern):
-                return True
-        elif name == pattern:
-            return True
-    return False
+    return renovate_matches(name, AUTOMERGE_EXCLUDED_DEPS)
 
 
 def automerge_eligible(deps: list[Dep], files: list[str]) -> bool:
@@ -1151,7 +1216,7 @@ def automerge_eligible(deps: list[Dep], files: list[str]) -> bool:
         if _name_excluded(dep.name):
             return False
     for path in files:
-        if any(minimatch(path, g) for g in AUTOMERGE_EXCLUDED_FILES):
+        if renovate_matches(path, AUTOMERGE_EXCLUDED_FILES):
             return False
     return True
 

@@ -182,6 +182,7 @@
         "docker.gitea.com/runner",
         "docker.gitea.com/runner-images",
         "docker.io/library/docker",
+        "docker.io/library/busybox",
         "quay.io/oauth2-proxy/oauth2-proxy"
       ],
       "automerge": false
