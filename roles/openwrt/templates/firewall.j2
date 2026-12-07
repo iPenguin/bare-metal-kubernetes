@@ -139,6 +139,13 @@ config rule
 	option target 'ACCEPT'
 
 {% endfor %}
+config rule
+	option name 'Proton-block-v6-egress'
+	option src 'lan'
+	option dest 'wan'
+	option family 'ipv6'
+	option target 'REJECT'
+
 {% endif %}
 {% if not (proton_vpn_enabled | bool and proton_vpn_kill_switch | bool) %}
 config forwarding

@@ -107,6 +107,15 @@ config rule 'proton_src_{{ loop.index }}'
 	option lookup '{{ proton_vpn_table }}'
 
 {% endfor %}
+{% if proton_vpn_kill_switch | bool %}
+{% for src in proton_vpn_sources %}
+config rule 'proton_kill_src_{{ loop.index }}'
+	option priority '1200'
+	option src '{{ src }}'
+	option action 'unreachable'
+
+{% endfor %}
+{% endif %}
 config rule 'proton_router'
 	option priority '1110'
 	option in 'loopback'

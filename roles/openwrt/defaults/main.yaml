@@ -1,7 +1,7 @@
 ---
 # Proton VPN egress for the router. See docs/openwrt-proton-vpn.md.
 proton_vpn_enabled: false
-# true: no lan->wan forwarding, so a down tunnel blocks LAN egress.
+# true: no lan->wan forwarding, plus unreachable rules for LAN sources.
 proton_vpn_kill_switch: true
 proton_vpn_interface: proton
 proton_vpn_address: 10.2.0.2/32
