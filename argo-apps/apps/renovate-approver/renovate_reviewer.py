@@ -2,11 +2,12 @@
 """Reviewer HTTP service: local Ollama model, no Gitea credentials.
 
 POST /review starts a background review and returns 202. The same call
-rates each listed component Low, Medium or High (shadow only: shown, never
-used for approval).
-GET /result?sha=<head>&diff_hash=<hex> returns the cached result.
-GET /health is for probes. Output is untrusted and is schema-checked here;
-the approver sanitizes again and never uses it for approval.
+rates each listed component Low, Medium or High.
+GET /result?sha=<head>&diff_hash=<hex> returns the cached result, echoing
+sha and diff_hash. diff_hash is computed here from the reviewed request,
+never taken from the client.
+GET /health is for probes. Output is untrusted: schema-checked here and
+sanitized again by the approver, which uses only the structured ratings.
 """
 from __future__ import annotations
 
@@ -144,7 +145,7 @@ def valid_request(body: dict) -> tuple[dict | None, str]:
         name = component_token(item.get("name") or "", 60)
         change = component_token(item.get("change") or "", 100)
         cid = item.get("id")
-        if not isinstance(cid, int) or cid < 0:
+        if type(cid) is not int or cid < 0:
             cid = i
         if cid in seen_ids:
             continue
@@ -265,7 +266,7 @@ def extract_components(obj: dict) -> list[dict]:
         if not isinstance(item, dict):
             continue
         cid, name, risk = item.get("id"), item.get("name"), item.get("risk")
-        if isinstance(cid, int) and isinstance(risk, str) and risk in RISKS:
+        if type(cid) is int and isinstance(risk, str) and risk in RISKS:
             out.append({
                 "id": cid,
                 "name": name[:100] if isinstance(name, str) else "",

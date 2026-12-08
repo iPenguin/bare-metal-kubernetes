@@ -391,204 +391,124 @@ push to GitHub.
 
 ### Renovate review
 
-The approver CronJob `argo-apps/apps/renovate-approver` is the single
-commenter. Every 15 minutes it runs `argo-apps/apps/renovate-approver/renovate_review.py --mode approve`
-from a ConfigMap, in a digest-pinned `python` image, with the `svc_approver`
-token from OpenBao `kv/apps/renovate-approver/gitea-token`, key `token`, as
-`GITEA_TOKEN_BOT`. It sweeps every open PR and posts or updates one sticky
-comment (`<!-- grokbot-review sha=... -->`) even when the approve gate fails
-(red CI, bot-touched, or not a Renovate PR). Unchanged comments are left
-alone. The comment states that it is the current review and that older
-`svc_grokbot` review comments are superseded; those older comments are not
-deleted. Quoted text can't @mention or link. The comment starts with
-`### Risk: Low|Medium|High` (the highest component rating), then one line
-`Signed · pr-checks · Approvable` (`yes` or `no: <reasons>`), a `Model risk`
-line, then a table of components with the change, the deterministic risk, the
-model's risk and why. It also lists commit authors and an advisory **Security
-review** section (`not run (off)`, `pending`, `unavailable`, `review failed`,
-or the sanitized severity and findings).
-The CronJob processes Renovate PRs first. Approval is skipped (the comment
-is still posted) when fewer than 30 seconds remain in the job budget
-(`APPROVE_BUDGET_SECONDS`, default 150, 30s less than
-`activeDeadlineSeconds` 180). A failure on one PR is logged and the sweep
-continues.
+CronJob `renovate-approver` runs `renovate_review.py --mode approve` every
+15 minutes from a ConfigMap, in a digest-pinned `python` image, as
+`svc_approver` (token from OpenBao `kv/apps/renovate-approver/gitea-token`,
+key `token`). Deployment `renovate-reviewer` in the same namespace asks
+Ollama for a model rating. Neither checks out or runs PR code.
 
-Every PR is sent to the reviewer Deployment in the same
-namespace (`POST /review`, later `GET /result`) with its component names. The
-reviewer sends one
-`POST /api/chat` to Ollama in the `ai`
-namespace (`OLLAMA_MODEL`, `qwen2.5-coder:14b`) with a security rubric and a
-component rubric, the path list, the rating, the components and the diff. It has no tools, no Gitea token and no
-API key. The request is `stream: false` with a JSON-schema `format` (severity,
-findings, stance, components), `num_ctx` 12288, `num_predict` 1280, temperature 0.1 and no
-`keep_alive` (the server keeps the model resident). The diff is cut to 22,000
-characters (about 7.3k tokens at the measured 3 characters per token): files
-that fit an equal share stay whole, larger files are cut at a line, files past
-40 are dropped. A partial review is raised to at least `medium`, its stance is
-prefixed with `PARTIAL REVIEW:`, and the first finding lists omitted and
-truncated file names. If Ollama reports a prompt token count that leaves no
-room for the answer, or omits the count, the review is also marked partial;
-that overflow check is unproven until the canary. The timeout is 120s
-(`REVIEWER_TIMEOUT_SECONDS`); a 7.7k-token review took 25s on the 3060.
-**Model ratings (shadow week, display only).** The same call rates each
-component (up to 10, named by the approver) `Low`, `Medium` or `High` in the
-structured `components` array (`id`, `name`, `risk`, `why`). The approver
-assigns each dep a numeric `id` (its index). Names and version
-tokens are reduced to `[A-Za-z0-9._/@+-]` (no spaces or colons) and the list
-sits inside the untrusted marker block with the diff; the model is told they
-are data, not instructions. The rating is taken only
-from `risk`, only when it is exactly one of those three and the `id` is one the
-approver asked about; the name is not used for matching. Anything else (missing
-id, other value, free text such as
-`Risk: Low` in the stance) is shown as `unknown`. Two deps that share a name,
-or a truncated name prefix, stay distinct. At most 10 components are sent; any
-further dep is `unknown`. A partial review raises
-`Low` to `Medium`. The `Model` column shows the rating and a short `why`
-(approval phrases redacted before and after `clean()`, so a newline cannot
-join `Risk: Low` onto `Approvable`); `Model risk` is the highest component
-rating across every dep, or `unknown` if there are none, more than 10, or any
-is unknown. The reviewer cache key is the diff plus the normalized component
-list (ids, names, changes), so a result stored under the old key does not
-reuse. After the first reviewer timeout or connection error in a sweep, later
-PRs skip the reviewer and show `unavailable`. A 429 (queue full) is
-`unavailable`, never a rating. None of it feeds
-the rating, the gate or the approval, which stay the deterministic rules below.
-A later gate must keep taking the rating from this field only.
-A `done_reason` other than `stop`, or unparseable output, shows as
-`review failed`. A failed job for the same SHA can be retried after 10
-minutes (`REVIEWER_FAILED_RETRY_SECONDS`).
-The result then goes through the same schema check and approver sanitizing
-as before. Stance and message fields are capped at 160 characters and
-findings at 8. The approver rejects a whitespace-separated token that,
-after punctuation is stripped, is 24 or more alphanumerics with at
-least 6 letters and 6 digits, or a key-like prefix anchored at a
-non-alphanumeric boundary (so words such as `network-policy` and
-`automountServiceAccountToken` still pass, as does ordinary review
-text with version bumps, ports, short app paths, a bare sha256 hex, a
-40-character git SHA, or an `image@sha256:<hex>` digest). All-hex
-digest and SHA tokens are replaced with `<digest>` before that token
-check. Joined field
-groups are checked for those prefixes only, so a prefix spread across
-findings is still caught. Approval-like phrases
-including approve, approval, approves, LGTM, safe/OK to merge,
-"no issues", and `Risk: Low|Medium|High` are redacted. Findings are
-fenced after they are capped, so the closing fence always survives
-the 1500-character comment budget.
-Reviewer output is also passed through `clean()` and `inert()` and is
-never used for approval. If the reviewer is down the comment says
-`unavailable` and the rating and approvals are unchanged. The job store
-evicts the oldest finished job when it would otherwise exceed 200
-entries.
+Each sweep reads every open PR (Renovate PRs first) and posts or updates one
+sticky comment, `<!-- grokbot-review sha=... -->`:
 
-The Gitea team is Approvers; it needs read access on this repo.
-`svc_approver` is its only member and it is on master's approvals whitelist
-with Owners. The token has `write:issue`; the team has write on pulls and
-issues, which is enough to comment on any PR in this repo. Approvers has
-code read and pulls/issues write on bare-metal-kubernetes,
-external-dns-openwrt-webhook and app repos in the org.
+- `### Risk: Low|Medium|High`: the deterministic floor.
+- `Signed · pr-checks · Approvable` (`yes` or `no: <reasons>`).
+- `Model risk`: the highest model rating across the deps, or `unknown`.
+- A table per dep: change, floor, model rating and why.
+- Commit authors and an advisory security review (not a gate).
 
-- Gate (approval only; commenting does not require it): open, non-draft PR
-  by `svc_renovate` from a `renovate/*` branch of this repo, every commit
-  authored, committed and signed by `svc_renovate`, and every
-  `pr-checks / *` job has a successful `(pull_request)` status on that head
-  SHA. Skipped `(push)` statuses from Renovate branch pushes are ignored;
-  any other status must be success. Each of those statuses must link to a
-  successful job of the newest `pr-checks.yaml@refs/pull/N/head` run on that
-  SHA, started by `svc_renovate`, and every job of that run needs a status
-  (a status posted through the API doesn't count). Files, commits and diffs
-  are read for that SHA. Label `bot/skip` skips approval. Non-Renovate PRs
-  are rated on paths and the diff, and marked `not a Renovate PR; never auto-approved`.
-- Rating: decided from each commit's diff. The highest match wins, and
-  anything not known to be low is at least medium. On Renovate PRs every
-  changed line must differ only in versions or digests, and the diff's
-  version changes must match the PR body's update table exactly; otherwise
-  medium. The diff's versions set the update type; the body can only raise
-  it. Low is a patch or digest of an Argo CD app image or chart, or of a
-  Dockerfile `FROM` / `ARG NAME=` image pin under `images/`, outside the
-  critical set (traefik, argo-cd, openbao, external-secrets, cert-manager,
-  keycloak, lldap, kube-vip, matched in names, images and paths). A key must
-  be on the allowlist (tag, version, targetRevision, image, appVersion, ref,
-  FROM, ARG); `min_tls_version` and other `*_version` keys are not. Medium:
-  minor bumps, critical-set patches, `versions.yaml` pins, Python packages
-  and Ansible collections, the Actions runner, secret/RBAC/policy/ingress
-  files, RBAC, CRD, ServiceAccount or NetworkPolicy content in the diff.
-  High: major bumps, minor bumps of Kubernetes, CRI-O, Ceph, Rook and Cilium,
-  any non-version change in `argo-apps/appsets/`, any change in
-  `argo-apps/bootstrap/`, `.gitea/`, `scripts/`, `renovate.json`,
-  lint configs, `.secrets.baseline`, `requirements-ci.*`, OpenBao files and
-  the kubernetes, crio, cilium, rook and kube-vip roles. Renames count both
-  paths. Other paths (run.yaml, upgrade.yaml, setup.sh, ansible.cfg,
-  templates/, hosts/, remaining roles/) stay medium until added to the high
-  list, which must happen if medium becomes approvable. A `risk-floor/<level>`
-  label can raise the rating; nothing lowers it.
-- Approve: only when the rating is low, the gate passed, and the token user
-  is `svc_approver` and is not the PR author or a commit author or
-  committer. It posts or updates the sticky comment first, then an APPROVED
-  review pinned to the current head SHA, with the fixed body
-  `Risk: Low; approved by the review script`. It re-reads the head before and
-  after the review; if the head moved or the review is stale it tries to
-  dismiss the review and exits non-zero. A read-only `svc_approver` token
-  gets 403 on dismiss, so `ignore_stale_approvals` on master is the guard.
-  It skips if this token already approved that SHA, and never merges or
-  approves medium or high. Pins are read from `versions.yaml` at the PR
-  merge base; an empty or failed fetch is a gate failure (still commented,
-  never approved).
-- Kill switch: set `suspend: true` on the CronJob in git (not with kubectl),
-  or set the CronJob's `REVIEW_MODE` env to `off`. To stop model calls only,
-  set `REVIEWER_MODE=off` on ConfigMap `renovate-reviewer-config`, or set
-  the reviewer Deployment `replicas: 0`. The Actions comment workflow is
-  retired; its repo secret and variable were removed.
-- Auto-merge: `renovate.json` decides which PRs automerge, not the
-  approver's rating. Patch, digest and pinDigest updates use Gitea
-  platform automerge (`merge-commit`), except minor or major, the Gitea
-  server image, kubelet-csr-approver, reflector, external-dns, velero,
-  minio, harbor, the Gitea chart, the Actions runner chart and images,
-  oauth2-proxy, Harbor-hosted homelab images, `versions.yaml`,
-  `images/**`, and the listed high paths. They wait for the required
-  `pr-checks / *` statuses and 1 approval from Approvers or Owners.
-  For an auto-merge-eligible PR, `svc_approver` approves only when the
-  floor is Low and every dep is model-Low at the current head. The model
-  can only withhold that approval. Unknown, pending, unavailable,
-  failed, partial, a sha mismatch, or more than 10 deps counts as not
-  Low. Other PRs keep floor-only approval, for BrianM to merge by hand.
-  The full risk-gate comes after the shadow week. The CRITICAL_RE
-  expansion from #71 was dropped on purpose: the script moved, and those
-  charts are excluded by the `renovate.json` dep rules, so the approver
-  can still rate them Low but they never automerge. The 48h release wait
-  stays in the global Renovate config and is not lowered here. This
-  takes effect when it is merged on Gitea, because Renovate reads Gitea;
-  a Gitea merge still deploys nothing until it is pulled and pushed to
-  GitHub. Accepted risk: Gitea 28.4 marks approvals stale asynchronously
-  (go-gitea#39172; fix #39199 is not in 28.4), and the required context
-  `pr-checks / *` is satisfied by skipped `(push)` statuses, so someone
-  holding `svc_renovate` credentials could force-push new content in the
-  1-4 s after an approval on a low PR and have it auto-merged, including
-  `.gitea/workflows` changes. Not done yet: require the exact
-  `(pull_request)` checks, or a separate merge bot that checks the
-  approval `commit_id` against the head, waits 5 minutes for the head to
-  stay stable, and verifies the Actions run.
-- Local dry run (prints the would-be comments, posts nothing):
-  `python3 argo-apps/apps/renovate-approver/renovate_review.py --dry-run --token-file <read-only token file>`.
-  Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
+Older `svc_grokbot` review comments are superseded, not deleted. Quoted text
+can't @mention or link. A failure on one PR is logged and the sweep goes on.
+Approval is skipped when less than 30 seconds of the 150-second budget
+(`APPROVE_BUDGET_SECONDS`; `activeDeadlineSeconds` 180) are left.
 
-The reviewer Deployment uses the same pinned `python` image as the
-approver CronJob, with `replicas: 1`. The reviewer script is a ConfigMap.
-To stop model calls, set `REVIEWER_MODE=off` or `replicas: 0`. To roll
-this back, revert the git commit.
+**Approve** only when all of these hold:
 
-Ollama must be running (`kubectl -n ai get deploy ai-applications-ollama`).
-On any PR, the reviewer log shows `ollama prompt_tokens=...`
-and the sticky comment has a Security review section and a Model column. A `review failed`
-with `ollama HTTP 403` means the `ollama` CiliumNetworkPolicy in `ai` is
-blocking the call. After this change is applied, delete the leftover
-OpenBao path `kv/apps/renovate-approver/cursor-api-key` (and revoke the
-Cursor API key). The Kubernetes Secret and ExternalSecret are removed
-from git; prune any leftover live objects if Argo does not.
-Delete Harbor repo `harbor.clt.milco.casa/homelab/renovate-reviewer` and
-its tags; the image has the Cursor CLI baked in. Keep the Harbor robot
-account: `.gitea/workflows/ai-base.yaml` shares it.
-`.gitea/workflows/ai-base.yaml` still pushes a mutable `:latest` (and has
-no `github.ref == master` job guard); tightening that is a separate stream.
+1. Gate: an open, non-draft PR by `svc_renovate` from a `renovate/*` branch
+   of this repo, without label `bot/skip`. Every commit is authored,
+   committed and signed by `svc_renovate`. Every `pr-checks / *` job has a
+   successful `(pull_request)` status on the head SHA, each linking to a
+   successful job of the newest `pr-checks.yaml@refs/pull/N/head` run on
+   that SHA, started by `svc_renovate`. Skipped `(push)` statuses are
+   ignored. Files, commits and diffs are read at that SHA, and `versions.yaml`
+   pins at the merge base (a failed load blocks approval).
+2. Floor: Low, or Medium only from pin or critical-set patches.
+3. Model: every dep is model-Low in a result for this head SHA and request.
+
+The token user must be `svc_approver` and not the PR author or a commit
+author or committer. The review is pinned to the head SHA with the fixed body
+`Approved by the review script: gate passed, every dep model-Low`. The head
+is re-read before and after; if it moved or the review is stale, the script
+tries to dismiss and exits non-zero (`ignore_stale_approvals` on master is
+the backstop). It never merges.
+
+Low PRs wait for Ollama: the first sweep queues the review, a later sweep
+approves. If the reviewer is off, down or busy, nothing is approved.
+
+**Floor rubric.** The highest match wins; anything not known to be low is at
+least medium. On Renovate PRs the commit diffs decide: every changed line
+must differ only in a version or digest under an allowlisted key (`tag`,
+`version`, `targetRevision`, `image`, `appVersion`, `ref`, `FROM`, `ARG`, or
+under a `# renovate:` line), and the diff must match the PR body's update
+table. The body can only raise the rating. A `risk-floor/<level>` label
+raises it; nothing lowers it.
+
+- Low: a patch or digest of an Argo CD app image or chart, or of an
+  `images/` Dockerfile pin.
+- Medium, model can clear: patches of `versions.yaml` pins, of Kubernetes,
+  CRI-O, Ceph, Rook and Cilium, and of the critical set (traefik, argo-cd,
+  openbao, external-secrets, cert-manager, keycloak, lldap, kube-vip,
+  matched in names, images and paths).
+- Medium, manual: minor bumps, the `nvidia-device-plugin` pin, Python
+  packages, Ansible collections, the Actions runner, secret, RBAC, policy or
+  ingress files, RBAC/CRD/ServiceAccount/NetworkPolicy content, any
+  non-version change, and paths outside the usual targets (`run.yaml`,
+  `upgrade.yaml`, `templates/`, `hosts/`, other roles).
+- High, manual: majors; minors of Kubernetes, CRI-O, Ceph, Rook and
+  Cilium; non-version changes in `argo-apps/appsets/`; any change in
+  `argo-apps/bootstrap/`, `.gitea/`, `scripts/`, `renovate.json`, lint
+  configs, `.secrets.baseline`, `requirements-ci.*`, OpenBao files, the
+  approver app, and the kubernetes, crio, cilium, rook and kube-vip roles.
+
+**Model rating.** The reviewer sends one `POST /api/chat` to Ollama in the
+`ai` namespace (`qwen2.5-coder:14b`, `num_ctx` 12288, `num_predict` 1280,
+temperature 0.1, JSON-schema `format`) with the paths, the floor, the
+components and the diff, marked as untrusted data. It has no tools and no
+Gitea token.
+
+- One component per unique dep name, up to 10, each with a numeric `id`;
+  deps with the same name share a rating. Names and versions are reduced to
+  `[A-Za-z0-9._/@+-]`.
+- The rating is read only from the structured `components[].risk`, only
+  when it is exactly `Low`, `Medium` or `High` for an integer `id` the
+  approver sent. Anything else, free text included, is `unknown`.
+- Not Low: any `unknown`, more than 10 unique deps, `pending`,
+  `unavailable` (down, timeout, 429), `review failed`, a partial review, or a
+  result that doesn't echo the head SHA and `diff_hash`. The reviewer
+  computes `diff_hash` from the diff and components it reviewed, so a result
+  can't be replayed for another request.
+- The diff is cut to 22,000 characters and 40 files. A cut review, or one
+  whose prompt leaves no room for the answer, is marked `PARTIAL REVIEW:`
+  and is never Low. A `done_reason` other than `stop` or unparseable output
+  is `review failed`, retried after 10 minutes. The timeout is 120s.
+- Model text in the comment is capped, fenced, passed through `clean()` and
+  `inert()`, with approval phrases and `Risk: <level>` redacted and
+  secret-like tokens rejected.
+
+**Auto-merge.** `renovate.json` decides which PRs automerge: patch, digest
+and pinDigest updates, minus its excluded deps and paths, through Gitea
+platform automerge (`merge-commit`) once the required `pr-checks / *`
+statuses and one Approvers or Owners approval are in. The 48-hour release
+wait is in the global Renovate config. Accepted risk: Gitea 28.4 marks approvals stale
+asynchronously (go-gitea#39172), and skipped `(push)` statuses satisfy
+`pr-checks / *`, so someone holding `svc_renovate` credentials could
+force-push in the 1-4 s after an approval and have it merged.
+
+**Account.** `svc_approver` is the only member of team Approvers (code read,
+pulls and issues write) and is on master's approvals whitelist with Owners.
+Its token has `write:issue`.
+
+**Kill switches.** `suspend: true` on the CronJob in git, or `REVIEW_MODE=off`
+on the CronJob. To stop model calls (and so approvals): `REVIEWER_MODE=off` in
+ConfigMap `renovate-reviewer-config`, or reviewer `replicas: 0`.
+
+**Check.** `kubectl -n ai get deploy ai-applications-ollama` must be up. The
+reviewer log shows `ollama prompt_tokens=...` per review. `review failed` with
+`ollama HTTP 403` means the `ollama` CiliumNetworkPolicy in `ai` blocks the
+call.
+
+Dry run (posts nothing):
+`python3 argo-apps/apps/renovate-approver/renovate_review.py --dry-run --token-file <read-only token file>`.
+Tests: `python3 -m unittest discover -s scripts -p 'test_*.py'`.
 
 ### Renovate fix-up
 

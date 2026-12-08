@@ -8,46 +8,28 @@ does not check out or run PR code: PR data comes from the Gitea API, plus
 hosts/group_vars/all/versions.yaml at the merge base. PR titles, bodies
 and branch names are data only.
 
-Approval is separate from commenting and stays strict: an APPROVED review
-is posted only for a low-rated, non-draft, open PR by svc_renovate from a
-renovate/* branch of this repo, every commit authored, committed and signed
-by svc_renovate, every `pr-checks / *` job with a successful
-`(pull_request)` status on the head SHA (skipped `(push)` statuses are
-ignored; anything else must be success), each of those statuses pointing at
-a successful job of the newest `pr-checks.yaml@refs/pull/N/head` Actions
-run on that SHA, started by svc_renovate (L2). Files, commits and diffs are
-read for that head SHA. Non-Renovate PRs are rated on paths and the diff,
-and are never auto-approved.
+Approval needs all of:
+- the gate: an open, non-draft PR by svc_renovate from a renovate/* branch
+  of this repo, every commit authored, committed and signed by
+  svc_renovate, and every `pr-checks / *` job green on the head SHA from
+  the newest pr-checks run started by svc_renovate;
+- a floor the model may clear: Low, or Medium only for pin and
+  critical-set patches (Rating.hard is Low);
+- every dep model-Low at the head SHA (model_allows_approval).
 
-The rating is the deterministic floor from the risk rubric: the highest
-match wins, and anything not known to be low is at least medium. For
-Renovate PRs it is decided from the commit diffs (M3): every changed line
-must differ only in versions or digests, and the PR body's update table
-must match the diff exactly. The body only names dependencies and can only
-raise the rating.
+The floor is deterministic: the highest match wins, and anything not known
+to be low is at least medium. On Renovate PRs the commit diffs decide (M3);
+the PR body only names deps and can only raise the rating. The model can
+withhold an approval, never grant one past the floor.
 
-Approve is only on with `--mode approve`, and only when the token user is
-`svc_approver` and is not the PR author or a commit author or committer.
-The comment is posted first, then an APPROVED review on a low PR whose
-gate passed, pinned to the current head SHA. If the head moves or the
-review is stale after the post, it tries to dismiss and exits non-zero.
-It never merges, and never approves medium or high.
+The token user must be svc_approver and not the PR author or a commit
+author or committer. The APPROVED review is pinned to the head SHA; if the
+head moves after the post it tries to dismiss and exits non-zero. It never
+merges.
 
-REVIEW_MODE (CronJob env) is the kill switch:
-  off (default)  do nothing
-  comment        post or update the sticky comment
-  approve        allowed only with `--mode approve` (the CronJob sets both)
-  fix            as the env var alone, not enabled; log and exit 0
-
-REVIEW_MODE=off still stops it. `--dry-run` prints the would-be comments
-(and approvals, with `--mode approve`) and posts nothing.
-
-The local model also rates each component Low, Medium or High. It is shown
-in the comment (a Model column). For auto-merge-eligible PRs (renovate.json
-turns automerge on for patch, digest and pinDigest, minus its exclusions) an
-approval also needs every dep model-Low at the current head. Other PRs keep
-the floor-only approval, for BrianM to merge by hand. The model can only
-withhold an approval, never grant one.
+REVIEW_MODE (CronJob env) is the kill switch: off (default) does nothing,
+comment only comments, approve needs `--mode approve` too. `--dry-run`
+prints and posts nothing.
 
 Stdlib only.
 """
@@ -207,11 +189,15 @@ class Dep:
 @dataclass
 class Rating:
     level: int = LOW
+    # Floor that a model-Low cannot clear.
+    hard: int = LOW
     reasons: list[str] = field(default_factory=list)
     deps: list[tuple[Dep, int, str]] = field(default_factory=list)
 
-    def raise_to(self, level: int, reason: str) -> None:
+    def raise_to(self, level: int, reason: str, model_clears: bool = False) -> None:
         self.level = max(self.level, level)
+        if not model_clears:
+            self.hard = max(self.hard, level)
         if f"{LEVELS[level]}: {reason}" not in self.reasons:
             self.reasons.append(f"{LEVELS[level]}: {reason}")
 
@@ -424,34 +410,35 @@ def file_kind(files: list[str]) -> str:
     return "other"
 
 
-def rate_dep(dep: Dep, kind: str, pins: set[str]) -> tuple[int, str]:
+def rate_dep(dep: Dep, kind: str, pins: set[str]) -> tuple[int, str, bool]:
+    """(level, why, model_clears). Only pin and critical-set patches are model-clearable."""
     u = dep.update.lower()
     level = UPDATE_LEVEL.get(u)
     if level is None:
-        return MEDIUM, f"update type {u or 'unknown'} is not patch or digest"
+        return MEDIUM, f"update type {u or 'unknown'} is not patch or digest", False
     if u == "major":
-        return HIGH, "major update"
+        return HIGH, "major update", False
     if dep.name in UPGRADE_COMPONENTS:
         if u == "minor":
-            return HIGH, "minor of an upgrade.yaml component"
-        return MEDIUM, "patch of an upgrade.yaml component"
+            return HIGH, "minor of an upgrade.yaml component", False
+        return MEDIUM, "patch of an upgrade.yaml component", True
     if level == MEDIUM:
-        return MEDIUM, "minor update"
+        return MEDIUM, "minor update", False
     if CRITICAL_RE.search(dep.name):
-        return MEDIUM, "patch of a critical-set component"
+        return MEDIUM, "patch of a critical-set component", True
     if dep.name in RUNNER_DEPS:
-        return MEDIUM, "Gitea Actions runner"
+        return MEDIUM, "Gitea Actions runner", False
     if kind == "pins" or dep.name in pins:
         if dep.name in LOW_PINS:
-            return LOW, "allowlisted versions.yaml pin"
+            return LOW, "allowlisted versions.yaml pin", False
         if dep.name in NFD_PINS:
-            return MEDIUM, "versions.yaml pin; NFD subchart match is not checked yet"
-        return MEDIUM, "versions.yaml pin not on the low allowlist"
+            return MEDIUM, "versions.yaml pin; NFD subchart match is not checked yet", False
+        return MEDIUM, "versions.yaml pin not on the low allowlist", True
     if kind == "argo":
-        return LOW, "patch or digest of an Argo CD app image or chart"
+        return LOW, "patch or digest of an Argo CD app image or chart", False
     if kind == "images":
-        return LOW, "patch or digest of a Dockerfile image"
-    return MEDIUM, "not an Argo CD app image/chart or allowlisted pin"
+        return LOW, "patch or digest of a Dockerfile image", False
+    return MEDIUM, "not an Argo CD app image/chart or allowlisted pin", False
 
 
 def is_renovate_pr(pr: dict) -> bool:
@@ -499,7 +486,7 @@ def rate(deps: list[Dep], files: list[str], labels: list[str], pins: set[str], d
             if path.startswith(prefix):
                 r.raise_to(MEDIUM, f"changes {why} ({shown})")
         if CRITICAL_RE.search(path):
-            r.raise_to(MEDIUM, f"critical-set path ({shown})")
+            r.raise_to(MEDIUM, f"critical-set path ({shown})", model_clears=True)
         if path.startswith("argo-apps/") and SENSITIVE_NAME.search(Path(path).name):
             r.raise_to(MEDIUM, f"secret, RBAC, policy or ingress file ({shown})")
         if not path.startswith(KNOWN_TARGETS):
@@ -510,9 +497,11 @@ def rate(deps: list[Dep], files: list[str], labels: list[str], pins: set[str], d
         r.raise_to(MEDIUM, "could not read the update table")
     kind = file_kind(files)
     for dep in deps:
-        level, why = rate_dep(dep, kind, pins)
+        level, why, clears = rate_dep(dep, kind, pins)
         r.deps.append((dep, level, why))
         r.level = max(r.level, level)
+        if not clears:
+            r.hard = max(r.hard, level)
     rate_diff(r, deps, changes)
     for name in labels:
         floor = name.split("/", 1)[1] if name.startswith("risk-floor/") else ""
@@ -544,7 +533,7 @@ def rate_diff(r: Rating, deps: list[Dep], changes: list[Change]) -> None:
         names = [clean(n, 120) for n in diff_names(c)]
         for name in names:
             if CRITICAL_RE.search(name):
-                r.raise_to(MEDIUM, f"critical-set component `{name}` in the diff")
+                r.raise_to(MEDIUM, f"critical-set component `{name}` in the diff", model_clears=True)
         for a, b in pairs:
             update = "digest" if is_digest(a) and is_digest(b) else compare_versions(a, b)
             level = UPDATE_LEVEL.get(update, MEDIUM)
@@ -729,12 +718,14 @@ def commit_lines(commits: list[dict]) -> list[str]:
     return lines or ["- (no commits)"]
 
 
-def approvable_line(problems: list[str], renovate: bool, level: int) -> str:
+def approvable_line(problems: list[str], renovate: bool, rating: Rating, model_ok: bool) -> str:
     reasons = list(problems)
     if not renovate and "not a Renovate PR; never auto-approved" not in reasons:
         reasons.append("not a Renovate PR; never auto-approved")
-    if level != LOW:
-        reasons.append(f"rating is {LEVELS[level]}")
+    if rating.hard != LOW:
+        reasons.append(f"rating is {LEVELS[rating.hard]}")
+    elif not model_ok:
+        reasons.append("model is not Low at this head")
     if reasons:
         return "no: " + "; ".join(reasons)
     return "yes"
@@ -810,15 +801,10 @@ def _reviewer_http(method: str, url: str, payload: dict | None = None, timeout: 
     return code, parsed
 
 
-# Legacy Cursor API key prefix crsr_ is still checked. Also
-# catch generic key-like prefixes, anchored so rk-/sk- cannot match inside
-# words like network-policy or disk-pressure. Digit-heavy tokens are
-# checked per whitespace-separated token after punctuation is stripped:
-# 24+ alphanumerics with at least 6 letters and 6 digits. All-hex 40-char
-# git SHAs and 64-char sha256 digests (bare or in an image@sha256: ref)
-# are replaced with "<digest>" first, so digest-bump reviews are not
-# rejected. Joining every field and stripping punctuation first rejected
-# ordinary review text (version bumps, ports, short paths).
+# Secret checks on model output. Key-like prefixes are anchored so rk-/sk-
+# don't match inside network-policy or disk-pressure. A token (punctuation
+# stripped) of 24+ alphanumerics with 6+ letters and 6+ digits is a secret.
+# Git SHAs and sha256 digests are masked to <digest> first.
 KEYISH_PREFIX = re.compile(
     r"(?i)(?<![A-Za-z0-9])(crsr_|sk-|key_|xai-|ak-|rk-|api[_-]?key)"
 )
@@ -984,9 +970,10 @@ def fetch_security_review(number: int, sha: str, diff: str, files: list[str], le
                           reasons: list[str], components: list[dict]) -> tuple[str, dict[int, tuple[str, str]], str]:
     """Ask the reviewer for a result: (security text, model ratings, model status).
 
-    Ratings are empty unless the result is ok and its sha is the requested
-    head. model status is ok, partial, pending, unavailable, failed, off, or
-    sha-mismatch. Never raises into approval.
+    Status is ok, partial, pending, unavailable, failed, off or mismatch.
+    ok needs the result to echo this head sha and diff_hash: the reviewer
+    computes the hash from the request it reviewed, so a result for another
+    diff, component list or sha cannot be replayed here. Never raises.
     """
     if reviewer_mode() == "off":
         return "not run (off)", {}, "off"
@@ -1008,9 +995,8 @@ def fetch_security_review(number: int, sha: str, diff: str, files: list[str], le
         ratings = model_ratings(body, components)
         if _is_partial(body):
             return format_security(cleaned), ratings, "partial"
-        got = str(body.get("sha") or "")
-        if got != sha:
-            return format_security(cleaned), ratings, "sha-mismatch"
+        if body.get("sha") != sha or body.get("diff_hash") != dh:
+            return format_security(cleaned), ratings, "mismatch"
         return format_security(cleaned), ratings, "ok"
     if code == 200 and body.get("status") == "pending":
         return "pending", {}, "pending"
@@ -1046,58 +1032,6 @@ def fetch_security_review(number: int, sha: str, diff: str, files: list[str], le
 
 PARTIAL_PREFIX = "PARTIAL REVIEW:"
 
-# Mirrors renovate.json automerge rules. Later packageRules win.
-# A test checks these lists against renovate.json.
-AUTOMERGE_UPDATE_TYPES = {"patch", "digest", "pindigest"}
-AUTOMERGE_EXCLUDED_DEPS = (
-    "kubelet-csr-approver",
-    "reflector",
-    "external-dns",
-    "registry.k8s.io/external-dns/external-dns",
-    "ghcr.io/ipenguin/external-dns-openwrt-webhook",
-    "velero",
-    "velero/velero",
-    "velero/velero-plugin-for-aws",
-    "minio",
-    "harbor",
-    "gitea",
-    "docker.gitea.com/gitea",
-    "actions",
-    "docker.gitea.com/runner",
-    "docker.gitea.com/runner-images",
-    "docker.io/library/docker",
-    "docker.io/library/busybox",
-    "quay.io/oauth2-proxy/oauth2-proxy",
-    "harbor.clt.milco.casa/homelab/**",
-)
-AUTOMERGE_EXCLUDED_FILES = (
-    ".gitea/**",
-    "scripts/**",
-    "renovate.json",
-    ".pre-commit-config.yaml",
-    ".ansible-lint",
-    ".yamllint",
-    ".gitleaks.toml",
-    ".gitleaksignore",
-    ".secrets.baseline",
-    "requirements-ci.*",
-    "roles/kubernetes/**",
-    "roles/crio/**",
-    "roles/cilium/**",
-    "roles/rook/**",
-    "roles/kube-vip/**",
-    "roles/openbao/**",
-    "roles/openbao-pi/**",
-    "openbao-cluster-init.yaml",
-    "openbao-pi-init.yaml",
-    "**/*openbao*",
-    "argo-apps/bootstrap/**",
-    "argo-apps/apps/renovate-approver/**",
-    "hosts/group_vars/all/versions.yaml",
-    "images/**",
-)
-
-
 def _is_partial(result: dict) -> bool:
     stance = str(result.get("stance") or "")
     if stance.startswith(PARTIAL_PREFIX):
@@ -1108,150 +1042,11 @@ def _is_partial(result: dict) -> bool:
     return False
 
 
-def _bad_dot(segments: list[str]) -> bool:
-    return any(seg in (".", "..") for seg in segments)
-
-
-def _segment_match(seg: str, pattern: str) -> bool:
-    """Match one path segment. Unlike fnmatch, a '*' in the pattern never
-    matches an empty segment, '.' or '..' (minimatch starTestDot)."""
-    if seg in ("", ".", "..") and "*" in pattern:
-        return False
-    if seg in (".", "..") and set(pattern) == {"?"}:
-        return False
-    return fnmatch.fnmatchcase(seg, pattern)
-
-
-def minimatch(path: str, pattern: str) -> bool:
-    """Glob matched the way Renovate does (minimatch, dot: true, nocase: true).
-
-    A '**' path segment spans directories. A trailing '**' must consume at
-    least one segment, so 'images/**' matches 'images/x' and 'images/' but
-    not 'images'. A leading or middle '**' may consume nothing. '.' and '..'
-    segments are never crossed by '**'.
-    """
-    p, s = pattern.lower().split("/"), path.lower().split("/")
-    # minimatch lets a pattern that does not end in '/' or a trailing '**'
-    # match a path with trailing slashes: '**/x' matches 'x/'.
-    if not pattern.endswith("/") and p[-1] != "**":
-        while len(s) > 1 and s[-1] == "":
-            s.pop()
-
-    def rec(i: int, j: int) -> bool:
-        if i == len(p):
-            return j == len(s)
-        if p[i] == "**":
-            if all(seg == "**" for seg in p[i:]):
-                return j < len(s) and not _bad_dot(s[j:])
-            for k in range(j, len(s) + 1):
-                if _bad_dot(s[j:k]):
-                    break
-                if rec(i + 1, k):
-                    return True
-            return False
-        if j == len(s):
-            return False
-        return _segment_match(s[j], p[i]) and rec(i + 1, j + 1)
-
-    return rec(0, 0)
-
-
-class PatternError(ValueError):
-    """An automerge exclusion pattern the script's matcher cannot evaluate."""
-
-
-def _is_renovate_regex(pattern: str) -> bool:
-    body = pattern[1:] if pattern.startswith("!") else pattern
-    return body.startswith("/") and (body.endswith("/") or body.endswith("/i"))
-
-
-def _one_pattern(value: str, pattern: str) -> bool:
-    """One Renovate pattern. Leading ! negates. /re/ is regex, else glob."""
-    if pattern == "*":
-        return True
-    # minimatch toggles negation for every leading '!': '!!x' is 'x'.
-    stripped = pattern.lstrip("!")
-    negated = (len(pattern) - len(stripped)) % 2 == 1
-    body = stripped
-    if _is_renovate_regex(pattern):
-        flags = re.I if body.endswith("/i") else 0
-        inner = body[1:-2] if body.endswith("/i") else body[1:-1]
-        try:
-            hit = re.search(inner, value, flags) is not None
-        except re.error as exc:
-            raise PatternError(f"invalid regex pattern {pattern!r}: {exc}") from exc
-    else:
-        hit = minimatch(value, body)
-    return (not hit) if negated else hit
-
-
-def renovate_matches(value: str, patterns: tuple[str, ...] | list[str]) -> bool:
-    """Renovate matchRegexOrGlobList.
-
-    If any positive pattern exists, at least one must match. Every negative
-    pattern must match (i.e. the value must not hit the negated pattern).
-    An empty list does not match.
-    """
-    if not patterns:
-        return False
-    positive = [p for p in patterns if not p.startswith("!")]
-    negative = [p for p in patterns if p.startswith("!")]
-    if positive and not any(_one_pattern(value, p) for p in positive):
-        return False
-    if negative and not all(_one_pattern(value, p) for p in negative):
-        return False
-    return True
-
-
-def _name_excluded(name: str) -> bool:
-    return renovate_matches(name, AUTOMERGE_EXCLUDED_DEPS)
-
-
-def automerge_eligible(deps: list[Dep], files: list[str]) -> bool:
-    """True when renovate.json would turn automerge on for this PR.
-
-    Eligible only if there is at least one dep and every dep is patch,
-    digest or pinDigest, and no dep or changed file is excluded. Unknown
-    update types are not eligible. If an exclusion pattern cannot be
-    evaluated (for example an invalid /regex/, which raises PatternError),
-    the PR stays eligible, which requires model-Low before approval.
-    """
-    if not deps:
-        return False
-    for dep in deps:
-        if dep.update.lower() not in AUTOMERGE_UPDATE_TYPES:
-            return False
-    try:
-        for dep in deps:
-            if _name_excluded(dep.name):
-                return False
-        for path in files:
-            if renovate_matches(path, AUTOMERGE_EXCLUDED_FILES):
-                return False
-    except (PatternError, re.error):
-        # Cannot tell whether an exclusion matched: fail safe, treat as eligible.
-        return True
-    return True
-
-
-def model_allows_approval(model: dict[int, tuple[str, str]], dep_count: int,
+def model_allows_approval(per_dep: list[tuple[str, str]], unique: int,
                           model_status: str, model_sha: str, head_sha: str) -> bool:
-    """Every dep is model-Low, from the structured field, bound to head_sha.
-
-    The model can only withhold approval. unknown, pending, unavailable,
-    failed, partial, sha mismatch, no deps, or more than 10 deps is not Low.
-    """
-    if model_status != "ok":
-        return False
-    if not model_sha or model_sha != head_sha:
-        return False
-    if dep_count < 1 or dep_count > MAX_COMPONENTS:
-        return False
-    for i in range(dep_count):
-        risk = model.get(i, ("unknown", ""))[0]
-        if risk != "Low":
-            return False
-    return True
+    """Every dep is model-Low in a result bound to head_sha."""
+    return (model_status == "ok" and bool(model_sha) and model_sha == head_sha
+            and model_overall(per_dep, unique) == "Low")
 
 
 def security_review_line(level: int, review: str | None = None) -> str:
@@ -1260,42 +1055,45 @@ def security_review_line(level: int, review: str | None = None) -> str:
     return "not run (low)" if level == LOW else "unavailable"
 
 
-APPROVAL_BODY = "Risk: Low; approved by the review script"
+APPROVAL_BODY = "Approved by the review script: gate passed, every dep model-Low"
 RISKS = ("Low", "Medium", "High")
 MAX_COMPONENTS = 10
 
 
-def component_request(rating: Rating) -> list[dict]:
-    """Components sent to the reviewer: id, tokenized name and change, capped.
+def unique_names(rating: Rating) -> list[str]:
+    return list(dict.fromkeys(dep.name for dep, _, _ in rating.deps))
 
-    The id is the index in rating.deps so two deps that share a name or a
-    truncated prefix stay distinct. Only the first MAX_COMPONENTS are sent;
-    the rest stay unknown.
+
+def component_request(rating: Rating) -> list[dict]:
+    """One component per unique dep name (first MAX_COMPONENTS), id = its index.
+
+    Deps with the same name share one rating. Ids, not tokenized names, keep
+    names with a shared truncated prefix apart.
     """
     out: list[dict] = []
-    for i, (dep, _, _) in enumerate(rating.deps):
-        if len(out) >= MAX_COMPONENTS:
-            break
-        parts = [component_token(dep.old, 40), component_token(dep.new, 40),
-                 component_token(dep.update, 20)]
-        out.append({
-            "id": i,
-            "name": component_token(dep.name, 60),
-            "change": "/".join(p for p in parts if p)[:100],
-        })
+    for i, name in enumerate(unique_names(rating)[:MAX_COMPONENTS]):
+        changes = []
+        for dep, _, _ in rating.deps:
+            if dep.name == name:
+                parts = [component_token(dep.old, 40), component_token(dep.new, 40),
+                         component_token(dep.update, 20)]
+                changes.append("/".join(p for p in parts if p))
+        out.append({"id": i, "name": component_token(name, 60), "change": "+".join(changes)[:100]})
     return out
+
+
+def dep_ratings(rating: Rating, model: dict[int, tuple[str, str]]) -> list[tuple[str, str]]:
+    """Model rating per entry of rating.deps, via its unique-name id."""
+    ids = {name: i for i, name in enumerate(unique_names(rating))}
+    return [model.get(ids[dep.name], ("unknown", "")) for dep, _, _ in rating.deps]
 
 
 def model_ratings(result: dict, components: list[dict]) -> dict[int, tuple[str, str]]:
     """id -> (Low|Medium|High|unknown, why).
 
-    Display only, except the auto-merge-eligible approval check, which
-    requires every dep to be Low. The rating comes only from `risk`.
-
-    The rating comes only from the structured `risk` field of an item whose
-    `id` is one we asked about, and only if risk is exactly Low, Medium or
-    High. The name is ignored for matching. Missing or invalid is "unknown".
-    Two entries for one id keep the higher. The why text is scrubbed.
+    Only from the structured `risk` of an item whose int `id` we asked
+    about, and only if risk is exactly Low, Medium or High; never from
+    text. Anything else is unknown. Two entries for one id keep the higher.
     """
     wanted = {c["id"] for c in components}
     found: dict[int, tuple[str, str]] = {}
@@ -1313,12 +1111,12 @@ def model_ratings(result: dict, components: list[dict]) -> dict[int, tuple[str, 
     return {c["id"]: found.get(c["id"], ("unknown", "")) for c in components}
 
 
-def model_overall(ratings: dict[int, tuple[str, str]], dep_count: int) -> str:
-    """Highest component rating across every dep; unknown if any is missing or unknown."""
-    if dep_count < 1 or dep_count > MAX_COMPONENTS:
+def model_overall(per_dep: list[tuple[str, str]], unique: int) -> str:
+    """Highest rating across every dep; unknown if none, over MAX_COMPONENTS unique, or any unknown."""
+    if unique < 1 or unique > MAX_COMPONENTS:
         return "unknown"
-    values = [ratings.get(i, ("unknown", ""))[0] for i in range(dep_count)]
-    if "unknown" in values:
+    values = [risk for risk, _ in per_dep]
+    if not values or "unknown" in values:
         return "unknown"
     return max(values, key=RISKS.index)
 
@@ -1337,33 +1135,25 @@ def checks_summary(statuses: list[dict]) -> str:
     return ", ".join(f"{n} {state}" for state, n in sorted(counts.items())) or "none"
 
 
-def model_risk_line(model: dict[int, tuple[str, str]], rating: Rating, files: list[str]) -> str:
-    overall = model_overall(model, len(rating.deps))
-    deps = [d for d, _, _ in rating.deps]
-    if automerge_eligible(deps, files):
-        return f"Model risk (required for approval; auto-merge-eligible): {overall}"
-    return f"Model risk (shadow, not used for approval): {overall}"
-
-
 def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], commits: list[dict], run_id: str,
            problems: list[str] | None = None, renovate: bool = True, security: str | None = None,
-           model: dict[str, tuple[str, str]] | None = None) -> str:
-    model = model or {}
+           model: dict[int, tuple[str, str]] | None = None, model_ok: bool = False) -> str:
+    per_dep = dep_ratings(rating, model or {})
     verified = [((c.get("commit") or {}).get("verification") or {}).get("verified") for c in commits]
     signed = "yes" if verified and all(verified) else "no"
     marker = f"{MARKER} sha={clean(sha, 64)} run={clean(run_id, 20)} -->"
     lines = [
         f"### Risk: {LEVELS[rating.level].title()}",
         f"Signed: {signed} · pr-checks: {checks_summary(statuses)} · "
-        f"Approvable: {approvable_line(problems or [], renovate, rating.level)}",
-        model_risk_line(model, rating, files),
+        f"Approvable: {approvable_line(problems or [], renovate, rating, model_ok)}",
+        f"Model risk: {model_overall(per_dep, len(unique_names(rating)))}",
         "",
         "| Component | Change | Risk | Model | Why |",
         "| --- | --- | --- | --- | --- |",
     ]
     for i, (dep, dep_level, why) in enumerate(rating.deps):
         change = f"`{dep.old}` → `{dep.new}` ({dep.update})" if dep.old or dep.new else dep.update
-        risk, note = model.get(i, ("unknown", ""))
+        risk, note = per_dep[i]
         shown = f"{risk}: {note}" if note else risk
         lines.append(f"| `{cell(dep.name)}` | {cell(change)} | {LEVELS[dep_level].title()} | {cell(shown)} | {cell(why)} |")
     if not rating.deps:
@@ -1532,11 +1322,13 @@ def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run:
     rating = rate(deps, files, labels, pins, diff, require_table=renovate)
     if pin_problems:
         rating.raise_to(MEDIUM, "could not load versions.yaml at the merge base")
-    # Model ratings are used only to withhold approval on auto-merge-eligible PRs.
     security, model, model_status = fetch_security_review(
         n, head_sha, diff, files, rating.level, rating.reasons, component_request(rating))
     model_sha = head_sha if model_status == "ok" else ""
-    body = render(head_sha, rating, files, statuses, commits, run_id, problems, renovate, security, model)
+    model_ok = model_allows_approval(dep_ratings(rating, model), len(unique_names(rating)),
+                                     model_status, model_sha, head_sha)
+    body = render(head_sha, rating, files, statuses, commits, run_id, problems, renovate, security,
+                  model, model_ok)
     print(f"#{n} {LEVELS[rating.level].upper()} gate: {'pass' if not problems else 'blocked: ' + '; '.join(problems)}")
     if mode == "approve":
         check_approver(api, pr, commits)
@@ -1550,15 +1342,13 @@ def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run:
     if dry_run:
         print(body)
         if mode == "approve" and not skip_approve:
-            maybe_approve(api, n, head_sha, rating, problems, True, pr, commits,
-                          files, model, model_status, model_sha)
+            maybe_approve(api, n, head_sha, rating, problems, True, pr, commits, model_ok)
         return
     # Comment on every PR, then approve only if the gate, rating and budget allow it.
     login = APPROVER_LOGIN if mode == "approve" else api.whoami()
     post_sticky(api, n, body, login)
     if mode == "approve" and not skip_approve:
-        maybe_approve(api, n, head_sha, rating, problems, False, pr, commits,
-                      files, model, model_status, model_sha)
+        maybe_approve(api, n, head_sha, rating, problems, False, pr, commits, model_ok)
 
 
 
@@ -1599,24 +1389,16 @@ def check_approver(api: Gitea, pr: dict, commits: list[dict]) -> str:
 
 def maybe_approve(api: Gitea, number: int, head_sha: str, rating: Rating,
                   problems: list[str], dry_run: bool, pr: dict, commits: list[dict],
-                  files: list[str] | None = None,
-                  model: dict[int, tuple[str, str]] | None = None,
-                  model_status: str = "unavailable",
-                  model_sha: str = "") -> None:
-    """APPROVED review on a low PR whose gate passed. Never merges.
-
-    Auto-merge-eligible PRs also need every dep model-Low at this head.
-    """
+                  model_ok: bool = False) -> None:
+    """APPROVED review when the gate passed, Rating.hard is Low and model_ok. Never merges."""
     check_approver(api, pr, commits)
-    if problems or rating.level != LOW:
-        why = "blocked: " + "; ".join(problems) if problems else LEVELS[rating.level]
+    if problems or rating.hard != LOW:
+        why = "blocked: " + "; ".join(problems) if problems else LEVELS[rating.hard]
         print(f"#{number} not approved ({why})")
         return
-    deps = [d for d, _, _ in rating.deps]
-    if automerge_eligible(deps, files or []):
-        if not model_allows_approval(model or {}, len(deps), model_status, model_sha, head_sha):
-            print(f"#{number} not approved (auto-merge-eligible; model is not Low at this head)")
-            return
+    if not model_ok:
+        print(f"#{number} not approved (model is not Low at this head)")
+        return
     if dry_run:
         print(f"#{number} would approve {head_sha}")
         return

@@ -108,6 +108,18 @@ class ValidRequest(unittest.TestCase):
         self.assertEqual(req["sha"], SHA)
         self.assertEqual(req["diff_hash"], rev.diff_hash(DIFF))
 
+    def test_diff_hash_is_computed_never_taken_from_the_client(self):
+        # The approver trusts a result only when it echoes this hash.
+        req, _ = rev.valid_request(payload(diff_hash="f" * 32))
+        self.assertEqual(req["diff_hash"], rev.diff_hash(DIFF))
+
+    def test_bool_ids_are_not_ids(self):
+        req, _ = rev.valid_request(payload(components=[{"id": True, "name": "a"}, {"id": 1, "name": "b"}]))
+        self.assertEqual([c["id"] for c in req["components"]], [0, 1])
+        got = rev.extract_review({"severity": "low", "findings": [], "stance": "", "components": [
+            {"id": True, "name": "a", "risk": "Low", "why": ""}]})
+        self.assertEqual(got["components"], [])
+
 
 class Components(unittest.TestCase):
     def test_valid_request_keeps_cleaned_components_up_to_the_cap(self):
