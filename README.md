@@ -2,7 +2,7 @@
 
 ## Description
 
-This repository contains the needed elements to setup a bare metal cluster using ansible.
+This repository contains the needed elements to set up a bare metal cluster using ansible.
 
 This repo does basic configuration for the following components:
 
@@ -15,22 +15,18 @@ This repo does basic configuration for the following components:
 - **[ArgoCD](https://argo-cd.readthedocs.io/)** - For deployment management
 - **Kubernetes [metrics-server](https://github.com/kubernetes-sigs/metrics-server)** - for basic resource monitoring
 - **[Prometheus](https://prometheus.io/)/[Grafana](https://grafana.com/)** - for advanced resource monitoring and visualization
-- **[LLDAP](https://www.lldap.com/)** - For centralized Identinty Management
+- **[LLDAP](https://www.lldap.com/)** - For centralized identity management
 - **[OpenBao](https://openbao.org/)** - For app secrets (External Secrets). Sealed Secrets remains only for a few leftover apps
 
 ## Setup
 
-If you are starting with a clean working environment you can do the following to boot
-strap your working environment on your local computer or in a
-[distrobox container](https://distrobox.privatedns.org/):
-
-The setup sript will install a few basic apt and pip packages needed to run the ansible
-scripts to setup the workstation. The setup script will also setup the pre-commit hooks
-for this repo.
+On a clean machine, or in a [distrobox container](https://distrobox.privatedns.org/),
+`setup.sh` installs the apt and pip packages the playbooks need and the repo's
+pre-commit hooks:
 
 ```sh
 eval $(./setup.sh)
-ansible-playbook -i hosts/hosts.yaml setup-workstation.yml
+ansible-playbook -i hosts/hosts.yaml setup-workstation.yaml
 ansible-playbook -i hosts/hosts.yaml setup-workstation-dev.yaml
 ansible-playbook -i hosts/hosts.yaml setup-workstation-apps.yaml
 ```
@@ -75,14 +71,15 @@ a held kernel waiting for that run shows in `apt list --upgradable`.
 `ansible-lint` passes at the `safety` profile (`.ansible-lint`, `.yamllint`). Run it
 with `ANSIBLE_INVENTORY=hosts` and a dummy `ANSIBLE_VAULT_PASSWORD_FILE` when the
 vault password isn't on the machine. `hosts` is a reserved name, so the host list
-in `group_vars/all/network.yaml` is `network_hosts`.
+in `hosts/group_vars/all/network.yaml` is `network_hosts`.
 
 Gitea Actions workflow `pr-checks` (`.gitea/workflows/pr-checks.yaml`) runs on
-pull requests and on pushes to `master`. The Python checks (pre-commit,
+pull requests and on pushes to `master`. Its Python checks (pre-commit,
 detect-secrets, ansible-lint, playbook syntax, yamllint, the
-`minimumReleaseAge` script, Argo app rendering with kubeconform, and gitleaks) share one job so they cannot race
-`setup-python` on the shared runner toolcache. `renovate-config-validator`
-runs in the digest-pinned Renovate image. CI installs
+`minimumReleaseAge` and runner-label scripts, script tests, Argo app rendering
+with kubeconform, and gitleaks) share one job so they cannot race
+`setup-python` on the shared runner toolcache. A second job runs
+`renovate-config-validator` in the digest-pinned Renovate image. CI installs
 `pip install --require-hashes -r requirements-ci.lock` (regenerate from
 `requirements-ci.txt` with `pip-compile --generate-hashes`). gitleaks, helm, kustomize and kubeconform are downloaded at pinned versions with
 sha256 checks (see `docs/apps.md`, "Argo app validation"). gitleaks' allowlists cover
@@ -104,6 +101,8 @@ Kubeseal is only for the remaining SealedSecrets: `keycloak-passwords`,
 
 ## Docs
 
-- `docs/openbao-bootstrap.md` — OpenBao stand-up and leftover secret migration
-- `docs/apps.md` — Plex, AI scaling, Nextcloud placement, Harbor, Gitea, test apps
-- `docs/rook-csi-drivers.md` — Rook 1.20 CSI chart migration
+- [docs/openbao-bootstrap.md](docs/openbao-bootstrap.md): OpenBao stand-up and app secrets
+- [docs/apps.md](docs/apps.md): app notes (Plex, ExternalDNS, AI, Harbor, Gitea, Dashy,
+  ingress, oauth2-proxy, dig plugin, Argo app validation, Renovate, test apps)
+- [docs/openwrt-proton-vpn.md](docs/openwrt-proton-vpn.md): Proton VPN egress on the router
+- [docs/rook-csi-drivers.md](docs/rook-csi-drivers.md): Rook 1.20 CSI drivers chart
