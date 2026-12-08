@@ -236,6 +236,11 @@ is Warn and Audit until every live Ingress already has the class. Flipping
 `scripts/validate_argo_apps.py` fails any rendered Ingress whose
 `ingressClassName` is not `traefik`, with the same exception list.
 
+Traefik chart 43 no longer ships the 5 Gateway API CRDs
+(`gateway.networking.k8s.io`, v1.2.1); no Gateway or route exists in the repo. Argo
+still tracks them, so the traefik app shows OutOfSync. Keep prune off in
+`argo-apps/appsets/traefik.yaml`, or they are deleted.
+
 ## oauth2-proxy
 
 `argo-apps/apps/oauth2-proxy` (plain manifests, own namespace and AppProject,
