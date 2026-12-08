@@ -223,9 +223,9 @@ def version_parts(v: str) -> tuple[tuple[int, ...], str] | None:
     return nums + (0,) * max(0, 3 - len(nums)), m.group(2)
 
 
-# Release channels (a1/b1/c1 are PEP 440 alpha/beta/rc); not -debian or -alpine.
+# Release channels (a1/b1/c1 and a/b/c are PEP 440 alpha/beta/rc); not -debian or -alpine.
 PRERELEASE = re.compile(
-    r"(?i)(?<![a-z])(alpha|beta|rc|pre|preview|dev|nightly|snapshot|canary|next|ea|milestone|m|[abc]\d)"
+    r"(?i)(?<![a-z])(alpha|beta|rc|pre|preview|dev|nightly|snapshot|canary|next|ea|milestone|m|[abc]\d?$)"
 )
 
 
