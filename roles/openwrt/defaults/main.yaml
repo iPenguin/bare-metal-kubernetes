@@ -1,0 +1,22 @@
+---
+# Proton VPN egress for the router. See docs/openwrt-proton-vpn.md.
+proton_vpn_enabled: false
+# true: no lan->wan forwarding, plus unreachable rules for LAN sources.
+proton_vpn_kill_switch: true
+proton_vpn_interface: proton
+proton_vpn_address: 10.2.0.2/32
+proton_vpn_mtu: 1420
+proton_vpn_endpoint_port: 51820
+proton_vpn_table: 100
+# fwmark on both WireGuard sockets; marked packets use the main table (WAN).
+proton_vpn_wan_mark: "0xca6c"
+# Source subnets sent through the tunnel; router-originated traffic always is.
+proton_vpn_sources:
+  - "{{ network.ipv4.subnet }}"
+# LAN sources and destinations (CIDR) that leave via the WAN.
+proton_vpn_bypass_sources: []
+proton_vpn_bypass_destinations: []
+# Vault vars.
+proton_vpn_private_key: "{{ vault_proton_private_key }}"
+proton_vpn_endpoint: "{{ vault_proton_endpoint }}"
+proton_vpn_server_public_key: "{{ vault_proton_server_public_key }}"
