@@ -1,12 +1,11 @@
 # OpenBao bootstrap runbook
 
-This document is the one-time operator runbook for standing up OpenBao
-on a fresh Raspberry Pi (the unseal helper) and on the Kubernetes cluster.
-Subsequent `ansible-playbook` runs converge idempotently.
+One-time runbook for standing up OpenBao on a fresh Raspberry Pi (the
+unseal helper) and on the Kubernetes cluster. Later runs converge idempotently.
 
 The architecture:
 
-- **Pi-OpenBao** (`bao1.clt.milco.casa`): systemd service, file storage,
+- **Pi-OpenBao** (`bao1.clt.milco.casa`): systemd service, pebbledb storage,
   Transit secrets engine only. Auto-unseals itself at boot from a
   root-owned file containing the Shamir keys.
 - **Cluster-OpenBao** (`openbao` namespace, 3 replicas, Raft storage):
@@ -33,8 +32,6 @@ All sensitive material ends up encrypted in
 safe to commit). The raw capture files (`.openbao-pi-init.json`,
 `.openbao-cluster-init.json`) should be shredded once the vault file is
 verified.
-
----
 
 ## A. Mint the internal CA (one-time, already done)
 
@@ -81,7 +78,6 @@ openssl x509 -req -in bao1.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
 Encrypt each PEM and paste into `vaults/group_vars/all/openbao.yaml`:
 
 ```bash
-cd /workspaces/ansible
 for var in vault_openbao_internal_ca_cert vault_openbao_internal_ca_key \
            vault_openbao_pi_server_cert vault_openbao_pi_server_key; do
     case "$var" in
@@ -96,8 +92,6 @@ done
 
 Securely destroy `/tmp/openbao-ca` once the values are saved.
 
----
-
 ## B. Provision the Pi OS (manual, out of band)
 
 1. Flash Raspberry Pi OS 64-bit Lite onto the SD card.
@@ -106,23 +100,18 @@ Securely destroy `/tmp/openbao-ca` once the values are saved.
 3. Assign static DHCP lease at `10.1.1.20` on the router.
 4. Confirm `ssh ansible@bao1.clt.milco.casa` works.
 
----
-
 ## Pre-flight: set MinIO credentials
 
 Before running the cluster init playbook, set the MinIO credentials used
 by the daily Raft snapshot CronJob in `vaults/group_vars/all/openbao.yaml`:
 
 ```bash
-cd /workspaces/ansible
 ansible-vault encrypt_string --name vault_openbao_minio_access_key '<access-key>'
 ansible-vault encrypt_string --name vault_openbao_minio_secret_key '<secret-key>'
 # paste each block into vaults/group_vars/all/openbao.yaml
 ```
 
 Reuse the Velero MinIO user or create a dedicated one.
-
----
 
 ## Pre-flight: create Keycloak OpenBao client
 
@@ -138,8 +127,6 @@ ansible-vault encrypt_string --name openbao_client_secret '<client-secret>'
 # replace the REPLACE_ME_WITH_ansible-vault_encrypt_string placeholder
 ```
 
----
-
 ## C. Install Pi binary and service
 
 ```bash
@@ -148,8 +135,6 @@ ansible-playbook run.yaml --tags openbao-pi
 
 The unseal-keyfile task self-skips because `vault_openbao_pi_unseal_keys`
 is still empty. The service starts sealed; that is expected.
-
----
 
 ## D+E. Initialize Pi-OpenBao and persist secrets
 
@@ -169,8 +154,6 @@ On the first run this playbook:
    with `ansible-vault encrypt_string` and writes them to
    `vaults/group_vars/all/openbao_generated.yaml`.
 
-The manual Section E (editing the vault by hand) is no longer needed.
-
 Verify the generated file looks sane:
 
 ```bash
@@ -182,8 +165,6 @@ Then shred the raw capture:
 ```bash
 shred -u .openbao-pi-init.json
 ```
-
----
 
 ## F. Wire Pi auto-unseal
 
@@ -203,8 +184,6 @@ ssh ansible@bao1.clt.milco.casa \
 # Sealed should be false
 ```
 
----
-
 ## G. Deploy cluster-OpenBao
 
 ```bash
@@ -213,8 +192,6 @@ ansible-playbook run.yaml --tags openbao
 
 Helm installs the chart. Pods come up sealed until cluster init runs.
 The Transit auto-unseal token is already wired in from the helm values.
-
----
 
 ## H+I. Initialize cluster-OpenBao and configure auth methods
 
@@ -231,7 +208,8 @@ This playbook:
    `vault_openbao_cluster_root_token` to `openbao_generated.yaml`.
 5. Enables auth methods: **AppRole**, **Kubernetes**, **OIDC** (Keycloak).
 6. Configures OIDC with the `openbao_client_secret` from `apps.yaml`.
-7. Creates policies: `admin`, `eso`, `eso-testing`, `raft-snapshot`.
+7. Creates policies: `admin`, `eso`, `eso-testing`, `raft-snapshot`, and
+   `ansible` (AppRole for `community.hashi_vault` lookups).
 8. Creates the ESO Kubernetes role bound to the `external-secrets` SA, and
    `eso-testing` bound to SA `openbao-eso` in `*-testing` namespaces.
 9. Mints the raft-snapshot token and creates both K8s secrets
@@ -246,8 +224,6 @@ Shred the raw capture after verifying the vault file:
 ```bash
 shred -u .openbao-cluster-init.json
 ```
-
----
 
 ## J. Smoke tests
 
@@ -276,8 +252,6 @@ shred -u .openbao-cluster-init.json
    `kubectl get clustersecretstore openbao` should be Valid. App
    ExternalSecrets sync from `kv/apps/<namespace>/<secret-name>`.
 
----
-
 ## App secrets after bootstrap
 
 ClusterSecretStore `openbao` lives in `argo-apps/apps/utils/cluster-secret-store.yaml`.
@@ -294,5 +268,7 @@ Still SealedSecret (do not remove the sealed-secrets controller yet):
 - `argocd/argo-oidc-secrets` (Ansible `kubeseal` in `roles/argo`)
 - `minio/minio-oidc-credentials` (Ansible `kubeseal` in `roles/minio`)
 
-Not yet done: per-namespace KV policies/roles for in-app service logins,
-and `community.hashi_vault` lookups for Ansible itself.
+Not yet done: per-namespace KV policies/roles for in-app service logins.
+The `ansible` AppRole and its connection settings
+(`hosts/group_vars/all/openbao-lookup.yaml`) are ready, but no role uses a
+`community.hashi_vault` lookup yet.

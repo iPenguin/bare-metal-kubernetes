@@ -2,8 +2,8 @@
 
 ## Plex
 
-- Media is a read-only static CephFS PV, `plex-nextcloud-media`, of Nextcloud's
-  data volume, mounted at `/data/nextcloud`. The pod uses `supplementalGroups: [82]`
+- Media is a static CephFS PV, `plex-nextcloud-media`, of Nextcloud's
+  data volume, mounted read-only at `/data/nextcloud`. The pod uses `supplementalGroups: [82]`
   (Nextcloud's fsGroup). Add and organize files in Nextcloud; writing straight
   to CephFS leaves Nextcloud stale until `occ files:scan`.
 - Claim token is OpenBao `kv/apps/plex/plex-secrets`, key `PLEX_CLAIM`. To claim:
@@ -37,7 +37,9 @@
   rpcd ACLs, so this login is root-equivalent until the webhook moves to `/ubus`.
 - `rpcd.j2` owns all of `/etc/config/rpcd`; it also keeps the stock `root`
   login (`$p$root`) for LuCI.
-- v0.23 ignores `external-dns.alpha.kubernetes.io/*`. Service hostnames
+- Since v0.22 external-dns reads `external-dns.kubernetes.io/*` and ignores the
+  legacy `external-dns.alpha.kubernetes.io/*` unless
+  `--enable-legacy-annotation-prefix` is set; it isn't here. Service hostnames
   (traefik, traefik-ssh, plex-svc) come from `dnsmasq.conf.j2`.
 
 ## AI
@@ -112,7 +114,7 @@ configs, recipes, and prompts do not belong in this repo.
   5m covers the ~237 MiB layer, which needs ~3.5 min at the observed rate.
 - Internal DB password is OpenBao `kv/apps/harbor/harbor-secrets`, key
   `password` (same ExternalSecret as the admin password and secretKey).
-  Chart 1.19.4 has no `database.internal.existingSecret`; core/exporter use
+  Chart 1.19.5 has no `database.internal.existingSecret`; core/exporter use
   `database.external.existingSecret` while type stays internal, and the DB
   pod gets `POSTGRES_PASSWORD` via `extraEnvVars`. The chart still emits
   `harbor-database` with its default password; that value is unused at runtime.
@@ -162,7 +164,7 @@ configs, recipes, and prompts do not belong in this repo.
   - Runner, dind and job images are pinned as `tag@digest`, and a custom
     manager in `renovate.json` updates them.
 - Commit signing: Gitea signs web UI commits, merges and API commits as
-  `BotMilco` with an SSH key so GitHub shows them verified. OpenBao
+  `MilcoBot` with an SSH key so GitHub shows them verified. OpenBao
   `kv/apps/gitea/gitea-signing-key` holds `privateKey` (OpenSSH, no passphrase),
   `publicKey` and `email`. Add the public key to the GitHub account with
   `email` verified, as a Signing key.
@@ -170,10 +172,11 @@ configs, recipes, and prompts do not belong in this repo.
 ## Dashy
 
 `argo-apps/apps/dashy` (TrueCharts chart, multi-source ApplicationSet; the app
-directory is a kustomization holding the CiliumNetworkPolicy) at
-`dashy.clt.milco.casa`. Dashy v3+ reads and writes `/app/user-data/conf.yml` on
-the `user-data` PVC (`dashy-user-data`, ceph-block). Edit the dashboard in the
-UI. That live file, plus in-place copies under `/app/user-data/config-backups`,
+directory is a kustomization holding the CiliumNetworkPolicy and the forwardAuth
+Middleware) at `dashy.clt.milco.casa`. Dashy v3+ reads and writes
+`/app/user-data/conf.yml` on the `user-data` PVC (ceph-block). Edit the
+dashboard in the UI. That live file, plus in-place copies under
+`/app/user-data/config-backups`,
 is the only copy of the UI-edited config; it is not backed up anywhere else.
 The `configmap.dashy-conf` block in `values.yaml` is only a first-start seed
 (`persistence.conf` mounted at `/seed/conf.yml`); an initContainer copies it
@@ -204,13 +207,10 @@ IPv4 and IPv6; `0.0.0.0` is IPv4-only, and Traefik returns 502 when it hits
 the pod's IPv6 endpoint. Dual-stack Services need the app to listen on `::`.
 
 The Ingress sets `ingressClassName: traefik`
-(`ingress.main.ingressClassName` in `values.yaml`). An empty class is claimed
-by Cilium's ingress controller, which bypasses Traefik's forwardAuth
-middleware. TLS uses Traefik's default certificate. Traefik's Helm values set
-`tlsStore.default.defaultCertificate.secretName` to `wildcard.milco.casa`
-(in the `traefik` namespace); the Ingress lists `tls.hosts` only and does
-not name a Secret, the same pattern as plex and harbor. The cert does not
-need to be reflected into `dashy`.
+(`ingress.main.ingressClassName` in `values.yaml`); see Ingress below. TLS
+uses Traefik's default certificate (`wildcard.milco.casa` in the `traefik`
+namespace): the Ingress lists `tls.hosts` only, so the cert does not need to
+be reflected into `dashy`.
 
 The AppProject is not Argo-synced (bootstrap); apply changes with
 `kubectl apply -f argo-apps/bootstrap/dashy.yaml`.
@@ -233,8 +233,6 @@ list as `<namespace>/<name>` (empty; kept in sync with
 `INGRESS_CLASS_EXCEPTIONS` in `scripts/validate_argo_apps.py`). The binding
 is Warn and Audit until every live Ingress already has the class. Flipping
 `validationActions` to `[Deny]` is a follow-up after that.
-`scripts/validate_argo_apps.py` fails any rendered Ingress whose
-`ingressClassName` is not `traefik`, with the same exception list.
 
 Traefik chart 43 no longer ships the 5 Gateway API CRDs
 (`gateway.networking.k8s.io`, v1.2.1); no Gateway or route exists in the repo. Argo
@@ -253,9 +251,8 @@ forwardAuth call gets 202 (allow) and an unauthenticated one is redirected to
 Keycloak. The login and callback live on `https://auth.clt.milco.casa/oauth2`
 (Ingress, wildcard cert from Traefik's default `tlsStore`). The image is pinned
 `tag@digest` (Renovate). Access is limited to LLDAP group
-`app-oauth2-proxy-users` (`--allowed-group`, scope includes `groups`). There is
-no existing generic users group; this group is the allow-list for anything
-behind the proxy (added in `hosts/group_vars/all/lldap.yaml`). Apply the lldap
+`app-oauth2-proxy-users` (`--allowed-group`, scope includes `groups`; defined
+in `hosts/group_vars/all/lldap.yaml`). Apply the lldap
 role so the group exists, then sync the Keycloak `lldap` user federation (the
 daily full sync also picks it up).
 
@@ -266,7 +263,7 @@ v7.15.6 trusts `X-Forwarded-Host` and `X-Forwarded-Uri` only for those
 callers; without them the post-login redirect is `/` and the browser stays
 on `auth.clt.milco.casa`. The IPv6 pod CIDR is vault-backed and is not in
 the manifest, so do not set `PreferDualStack` on this Service. The CNP
-already limits ingress to Traefik on 4180. Kubelet
+limits ingress to Traefik on 4180. Kubelet
 probes are not given a `fromEntities: host`/`remote-node` rule; dashy and
 renovate-approver use the same default-deny pattern, and Cilium host firewall
 is off, so host-to-pod probes are not subject to the pod ingress policy.
@@ -315,20 +312,13 @@ server token is missing and 403 if the Bearer token does not match. `GET
 /healthz` is unauthenticated so kubelet probes keep working if the token is
 missing; plugin requests still fail closed.
 
-That token is a pre-shared value you create, not something issued by Gitea
-or Keycloak. Order of operations:
-
-1. Store a new token at OpenBao `kv/apps/argocd/dig-token`, key `token`
-   (`openssl rand -base64 32`). Do this before merging: after Argo syncs,
-   the dig pod mounts the token and the ApplicationSet controller reads the
-   argocd Secret, so an empty path leaves dig Pending and the traefik and
-   plex appsets unable to generate.
-2. Merge, push to GitHub, and wait for Argo and both ExternalSecrets to
-   become Ready (`argo-apps/apps/utils/dig-token-secret.yaml`: `argocd/dig-token`
-   for the controller, `kube-utils/dig-token` mounted at `/var/run/dig/token`
-   for the pod).
-3. Then remove `plugin.myplugin.token` from `argocd-secret` if that key is
-   still there (the ConfigMap used to point at that docs-example key).
+The token is a pre-shared value you create, not one issued by Gitea or
+Keycloak. For a rebuild, store it at OpenBao `kv/apps/argocd/dig-token`, key
+`token` (`openssl rand -base64 32`) before Argo syncs: an empty path leaves dig
+Pending and the traefik and plex appsets unable to generate. ExternalSecrets in
+`argo-apps/apps/utils/dig-token-secret.yaml` make `argocd/dig-token` for the
+controller and `kube-utils/dig-token`, mounted at `/var/run/dig/token`, for the
+pod.
 
 ## Argo app validation
 
@@ -340,7 +330,9 @@ checks the output with `kubeconform` at the cluster `kubernetes_version`. Core k
 yannh/kubernetes-json-schema (`K8S_SCHEMA_REF`) and CRDs use datreeio/CRDs-catalog
 (`CRD_CATALOG_REF`), each pinned by commit and bumped by hand when a schema is missing
 or stale; a moving catalog would fail unrelated PRs, so these are not Renovate-managed.
-Repo-owned manifests and the appsets are `-strict`; third-party chart output is not. It also fails any rendered Ingress whose `spec.ingressClassName` is not `traefik` (same `<namespace>/<name>` exception list as the VAP).
+Repo-owned manifests and the appsets are `-strict`; third-party chart output is
+not. It also fails any rendered Ingress whose `spec.ingressClassName` is not
+`traefik` (same `<namespace>/<name>` exception list as the VAP, see Ingress).
 
 Run it locally with `helm`, `kustomize` and `kubeconform` on PATH (versions are pinned in
 `.gitea/workflows/pr-checks.yaml`): `python3 scripts/validate_argo_apps.py`
@@ -648,7 +640,7 @@ sources:
 
 Top-level keys must not collide with generator params (`path`, `url`,
 `branch`, `repository`, `labels`, ...). Any other `type` fails the whole
-ApplicationSet, so fix it fast.
+ApplicationSet.
 
 - Application name: `<repo>-testing`. Auto-sync with prune,
   `CreateNamespace=true`, default branch.
@@ -667,9 +659,8 @@ ApplicationSet, so fix it fast.
 - Services: `ClusterIP` only, no `externalIPs`, no external-dns annotations
   (ValidatingAdmissionPolicy `testing-services`). MetalLB `primary-ip-pool`
   also skips namespaces with the testing label.
-- Argo clones over **HTTPS** (`https://git.clt.milco.casa/homelab/<repo>`),
-  though people use SSH. HTTPS uses the Let's Encrypt wildcard and the same
-  token as the API. SSH would need the Gitea host key in Argo's
+- Argo clones over HTTPS (`https://git.clt.milco.casa/homelab/<repo>`), with
+  the same token as the API. SSH would need the Gitea host key in Argo's
   `configs.ssh.extraHosts` plus a deploy key.
 - Credentials: OpenBao `kv/apps/argocd/gitea-homelab`, keys `username` and
   `token`. Use a dedicated Gitea user or token with read-only scopes
