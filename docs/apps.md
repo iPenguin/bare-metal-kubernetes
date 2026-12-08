@@ -492,7 +492,11 @@ Gitea token.
 and pinDigest updates, minus its excluded deps and paths, through Gitea
 platform automerge (`merge-commit`) once the required `pr-checks / *`
 statuses and one Approvers or Owners approval are in. The 48-hour release
-wait is in the global Renovate config. Accepted risk: Gitea 28.4 marks approvals stale
+wait is in the global Renovate config.
+Critical-set patches that `renovate.json` does not exclude (traefik, bitnamicharts/keycloak,
+lldap, bitnamilegacy/postgresql in `argo-apps/apps/keycloak/values.yaml`) auto-merge on
+patch or digest after a model-Low approval. BrianM accepted this risk on 2026-12-08: a bad
+upstream patch to ingress, SSO or LDAP can merge without a human look. Accepted risk: Gitea 28.4 marks approvals stale
 asynchronously (go-gitea#39172), and skipped `(push)` statuses satisfy
 `pr-checks / *`, so someone holding `svc_renovate` credentials could
 force-push in the 1-4 s after an approval and have it merged.
