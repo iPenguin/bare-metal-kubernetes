@@ -318,7 +318,8 @@ Keycloak. For a rebuild, store it at OpenBao `kv/apps/argocd/dig-token`, key
 Pending and the traefik and plex appsets unable to generate. ExternalSecrets in
 `argo-apps/apps/utils/dig-token-secret.yaml` make `argocd/dig-token` for the
 controller and `kube-utils/dig-token`, mounted at `/var/run/dig/token`, for the
-pod.
+pod. Once both ExternalSecrets are Ready, remove `plugin.myplugin.token` from
+`argocd-secret` if it is still there (`dig-token-secret.yaml`).
 
 ## Argo app validation
 

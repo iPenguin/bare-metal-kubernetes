@@ -108,3 +108,4 @@ After rollout, test a new PVC and mount/unmount for each provisioner, verify
 existing workloads, and recheck Ceph health. Remove short-name manual RBAC only
 later, as a separate reviewed operation: first check all Deployments,
 DaemonSets, running and terminating pods, Jobs and bindings for references.
+Never remove the repair while old pods still use its accounts.
