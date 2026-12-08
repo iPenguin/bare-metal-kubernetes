@@ -448,7 +448,9 @@ raises it; nothing lowers it.
   CRI-O, Ceph, Rook and Cilium, and of the critical set (traefik, argo-cd,
   openbao, external-secrets, cert-manager, keycloak, lldap, kube-vip,
   matched in names, images and paths).
-- Medium, manual: minor bumps, the `nvidia-device-plugin` pin, Python
+- Medium, manual: minor bumps, irregular version changes (a pre-release, a
+  changed suffix such as `-debian-12-r4` to `-debian-13-r1`, a downgrade, or
+  a change only past the third number), the `nvidia-device-plugin` pin, Python
   packages, Ansible collections, the Actions runner, secret, RBAC, policy or
   ingress files, RBAC/CRD/ServiceAccount/NetworkPolicy content, any
   non-version change, and paths outside the usual targets (`run.yaml`,
@@ -474,8 +476,10 @@ Gitea token.
 - Not Low: any `unknown`, more than 10 unique deps, `pending`,
   `unavailable` (down, timeout, 429), `review failed`, a partial review, or a
   result that doesn't echo the head SHA and `diff_hash`. The reviewer
-  computes `diff_hash` from the diff and components it reviewed, so a result
-  can't be replayed for another request.
+  computes `diff_hash` from the diff, components, rating, reasons and files
+  it reviewed, so a result can't be replayed or seeded for another request.
+- A same-name change list cut at 100 characters ends in `+cut`, which makes
+  the review partial.
 - The diff is cut to 22,000 characters and 40 files. A cut review, or one
   whose prompt leaves no room for the answer, is marked `PARTIAL REVIEW:`
   and is never Low. A `done_reason` other than `stop` or unparseable output

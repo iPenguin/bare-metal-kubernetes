@@ -152,7 +152,8 @@ HUNKLESS = (
 )
 KNOWN_TARGETS = ("argo-apps/", VERSIONS_FILE, "requirements.txt", "requirements.yml", "images/")
 
-UPDATE_LEVEL = {"major": HIGH, "minor": MEDIUM, "patch": LOW, "digest": LOW, "pindigest": LOW}
+UPDATE_LEVEL = {"major": HIGH, "minor": MEDIUM, "irregular": MEDIUM,
+                "patch": LOW, "digest": LOW, "pindigest": LOW}
 UNSAFE = re.compile(r"[^A-Za-z0-9 ()_./:+=@~-]")
 # Names and versions sent to the model: no spaces or colons, so they cannot
 # read as instructions. Keep this identical to the reviewer copy.
@@ -213,19 +214,39 @@ def _link_text(cell: str) -> str:
     return (m.group(1) if m else (cell.split() or [""])[0]).strip("`")
 
 
-def _version_parts(v: str) -> list[int]:
-    m = re.match(r"(\d+)(?:\.(\d+))?(?:\.(\d+))?", v.strip("`").lstrip("=").lstrip("v"))
-    return [int(x) for x in m.groups() if x is not None] if m else []
+def version_parts(v: str) -> tuple[tuple[int, ...], str] | None:
+    """(numeric core, the rest) of a whole version like v1.2.3-rc.1, else None."""
+    m = re.fullmatch(r"v?(\d+(?:\.\d+)*)(.*)", v.strip("`").lstrip("=").strip())
+    if not m or not re.fullmatch(r"[-.+]?[A-Za-z0-9._+-]*", m.group(2)):
+        return None
+    nums = tuple(int(x) for x in m.group(1).split("."))
+    return nums + (0,) * max(0, 3 - len(nums)), m.group(2)
+
+
+# Release channels; packaging suffixes like -debian or -alpine are not.
+PRERELEASE = re.compile(
+    r"(?i)(?<![a-z])(alpha|beta|rc|pre|preview|dev|nightly|snapshot|canary|next|ea|milestone|m)(?![a-z])"
+)
 
 
 def compare_versions(old: str, new: str) -> str:
-    a, b = _version_parts(old), _version_parts(new)
+    """major/minor/patch from the first three numbers. "irregular" (hard
+    Medium) for a pre-release, a changed suffix, a downgrade, a change only
+    past the third number, or the same version. unknown: not a version."""
+    a, b = version_parts(old), version_parts(new)
     if not a or not b:
         return "unknown"
-    for i, kind in enumerate(("major", "minor", "patch")):
-        if (a[i] if i < len(a) else 0) != (b[i] if i < len(b) else 0):
-            return kind
-    return "patch" if old != new else "unknown"
+    (na, sa), (nb, sb) = a, b
+    kind = "unknown"
+    for i, k in enumerate(("major", "minor", "patch")):
+        if na[i] != nb[i]:
+            kind = k
+            break
+    irregular = (PRERELEASE.search(sa) or PRERELEASE.search(sb) or sa != sb or nb < na
+                 or (na[:3] == nb[:3] and _norm(old) != _norm(new)))
+    if irregular and UPDATE_LEVEL.get(kind, LOW) < MEDIUM:
+        return "irregular"
+    return kind
 
 
 def parse_deps(body: str) -> list[Dep]:
@@ -418,6 +439,8 @@ def rate_dep(dep: Dep, kind: str, pins: set[str]) -> tuple[int, str, bool]:
         return MEDIUM, f"update type {u or 'unknown'} is not patch or digest", False
     if u == "major":
         return HIGH, "major update", False
+    if u == "irregular":
+        return MEDIUM, "pre-release, changed suffix or downgrade", False
     if dep.name in UPGRADE_COMPONENTS:
         if u == "minor":
             return HIGH, "minor of an upgrade.yaml component", False
@@ -740,8 +763,10 @@ def reviewer_url() -> str:
     return (os.environ.get("REVIEWER_URL") or "").strip().rstrip("/")
 
 
-def review_diff_hash(diff: str, components: list[dict] | None = None) -> str:
-    """Cache key for a reviewer result: the diff plus the normalized component list.
+def review_diff_hash(diff: str, components: list[dict] | None = None, rating: str = "",
+                    reasons: list[str] | None = None, files: list[str] | None = None) -> str:
+    """Cache key for a reviewer result: everything sent that reaches the prompt
+    (diff, components, rating, reasons, files), normalized as the reviewer does.
 
     Keep this identical to renovate_reviewer.diff_hash.
     """
@@ -751,6 +776,9 @@ def review_diff_hash(diff: str, components: list[dict] | None = None) -> str:
             {"change": c.get("change", ""), "id": c.get("id"), "name": c.get("name", "")}
             for c in (components or [])
         ],
+        "rating": str(rating or "")[:20],
+        "reasons": [str(r)[:200] for r in (reasons or [])[:30]],
+        "files": [str(f)[:200] for f in (files or [])],
     }
     return hashlib.sha256(
         json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8", "replace")
@@ -982,7 +1010,7 @@ def fetch_security_review(number: int, sha: str, diff: str, files: list[str], le
     url = reviewer_url()
     if not url:
         return "unavailable", {}, "unavailable"
-    dh = review_diff_hash(diff, components)
+    dh = review_diff_hash(diff[:800_000], components, LEVELS[level], reasons[:30], files[:200])
     try:
         code, body = _reviewer_http("GET", f"{url}/result?sha={sha}&diff_hash={dh}")
     except ReviewerDown:
@@ -993,7 +1021,7 @@ def fetch_security_review(number: int, sha: str, diff: str, files: list[str], le
         if not cleaned:
             return "review failed", {}, "failed"
         ratings = model_ratings(body, components)
-        if _is_partial(body):
+        if _is_partial(body) or any(CUT_MARK in str(c.get("change", "")) for c in components):
             return format_security(cleaned), ratings, "partial"
         if body.get("sha") != sha or body.get("diff_hash") != dh:
             return format_security(cleaned), ratings, "mismatch"
@@ -1058,6 +1086,9 @@ def security_review_line(level: int, review: str | None = None) -> str:
 APPROVAL_BODY = "Approved by the review script: gate passed, every dep model-Low"
 RISKS = ("Low", "Medium", "High")
 MAX_COMPONENTS = 10
+# Reviewer limit on a component change; CUT_MARK makes a cut list partial.
+MAX_CHANGE = 100
+CUT_MARK = "+cut"
 
 
 def unique_names(rating: Rating) -> list[str]:
@@ -1078,7 +1109,11 @@ def component_request(rating: Rating) -> list[dict]:
                 parts = [component_token(dep.old, 40), component_token(dep.new, 40),
                          component_token(dep.update, 20)]
                 changes.append("/".join(p for p in parts if p))
-        out.append({"id": i, "name": component_token(name, 60), "change": "+".join(changes)[:100]})
+        change = "+".join(changes)
+        if len(change) > MAX_CHANGE:
+            # The model would not see every instance: mark it partial.
+            change = change[:MAX_CHANGE - len(CUT_MARK)] + CUT_MARK
+        out.append({"id": i, "name": component_token(name, 60), "change": change})
     return out
 
 

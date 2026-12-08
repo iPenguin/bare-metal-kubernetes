@@ -1432,7 +1432,8 @@ rook_version: 1.20.10
         payload = http.call_args_list[1][0][2]
         self.assertEqual(payload["rating"], "low")
         self.assertEqual(payload["components"], [{"id": 0, "name": "velero/velero", "change": "v1.18.4/v1.18.5/patch"}])
-        self.assertEqual(payload["diff_hash"], rr.review_diff_hash(payload["diff"], payload["components"]))
+        self.assertEqual(payload["diff_hash"], rr.review_diff_hash(
+            payload["diff"], payload["components"], payload["rating"], payload["reasons"], payload["files"]))
         self.assertIn("pending", self.comments(api)[0][2]["body"])
 
     def test_free_text_risk_is_not_a_rating(self):
@@ -2015,6 +2016,83 @@ class ModelGate(unittest.TestCase):
             {"id": False, "risk": "Low"},
         ]}, asked)
         self.assertEqual(got, {0: ("unknown", ""), 1: ("unknown", "")})
+
+
+class SecLowFindings(ModelGate):
+    """HSB L1-L3 on PR #163."""
+
+    def test_l2_irregular_versions(self):
+        for old, new, want in (
+            ("1.2.3", "1.2.4-rc.1", "irregular"),
+            ("1.2.3", "1.2.3-rc.1", "irregular"),
+            ("1.2.3-rc.1", "1.2.3", "irregular"),
+            ("1.2.3-debian-12-r4", "1.2.3-debian-13-r1", "irregular"),
+            ("1.2.4", "1.2.3", "irregular"),
+            ("1.3.0", "1.2.9", "minor"),
+            ("2.1.0", "1.9.0", "major"),
+            ("1.2.3", "1.2.3.1", "irregular"),
+            ("1.2.3", "1.2.4", "patch"),
+            ("1.2.3-debian-12-r4", "1.2.4-debian-12-r4", "patch"),
+            ("1.2.3-alpine", "1.2.4-alpine", "patch"),
+            ("1.2.3", "1.3.0", "minor"),
+            ("1.2.3", "2.0.0", "major"),
+        ):
+            with self.subTest(f"{old}->{new}"):
+                self.assertEqual(rr.compare_versions(old, new), want)
+
+    def test_l2_irregular_is_hard_medium_even_when_renovate_says_patch(self):
+        for name, case in (
+            ("prerelease", self.pin_case("containerd/containerd", "2.4.2", "2.4.3-rc.1")),
+            ("suffix", self.pin_case("containerd/containerd", "2.4.2-debian-12-r4", "2.4.2-debian-13-r1")),
+            ("downgrade", self.pin_case("containerd/containerd", "2.4.3", "2.4.2")),
+            ("critical prerelease", None),
+        ):
+            if case is None:
+                body = table("| traefik | patch | `43.1.0` → `43.1.1-rc.1` |")
+                diff = (
+                    f"diff --git a/{self.APPSET} b/{self.APPSET}\n--- a/{self.APPSET}\n+++ b/{self.APPSET}\n"
+                    "@@ -1,3 +1,3 @@\n           chart: traefik\n"
+                    "-          targetRevision: 43.1.0\n+          targetRevision: 43.1.1-rc.1\n"
+                )
+                case = (body, diff)
+            with self.subTest(name):
+                r = self.floor(*case)
+                self.assertEqual((r.level, r.hard), (rr.MEDIUM, rr.MEDIUM))
+                api, comment = self.run_case(*case)
+                self.assertFalse(self.approved(api))
+                self.assertIn("Model risk: Low", comment)
+
+    def test_l2_regular_pin_patch_still_model_clearable(self):
+        r = self.floor(*self.pin_case("containerd/containerd", "2.4.2", "2.4.3"))
+        self.assertEqual((r.level, r.hard), (rr.MEDIUM, rr.LOW))
+
+    def test_l3_cut_same_name_change_is_partial_and_not_approved(self):
+        rows = [f"| img | patch | `1.{i}.0` → `1.{i}.1` |" for i in range(6)]
+        body = table("\n".join(rows))
+        diff = diff_of("argo-apps/apps/a/values.yaml",
+                       *[(f"    image: img:1.{i}.0", f"    image: img:1.{i}.1") for i in range(6)])
+        r = rating(body, ["argo-apps/apps/a/values.yaml"], diff=diff)
+        comps = rr.component_request(r)
+        self.assertEqual(len(comps), 1)
+        self.assertLessEqual(len(comps[0]["change"]), rr.MAX_CHANGE)
+        self.assertTrue(comps[0]["change"].endswith(rr.CUT_MARK))
+        api, comment = self.run_case(body, diff)
+        self.assertFalse(self.approved(api))
+        self.assertIn("Approvable: no: model is not Low at this head", comment)
+
+    def test_l3_short_same_name_change_is_not_cut(self):
+        body = table("| img | patch | `1.0.0` → `1.0.1` |\n| img | patch | `1.0.1` → `1.0.2` |")
+        r = rr.Rating(deps=[(d, rr.LOW, "patch") for d in rr.parse_deps(body)])
+        comps = rr.component_request(r)
+        self.assertNotIn(rr.CUT_MARK, comps[0]["change"])
+        self.assertIn("+", comps[0]["change"])
+
+    def test_l1_hash_covers_rating_reasons_and_files(self):
+        base = rr.review_diff_hash("d", [], "low", ["r"], ["f"])
+        for other in (rr.review_diff_hash("d", [], "medium", ["r"], ["f"]),
+                      rr.review_diff_hash("d", [], "low", ["nudged"], ["f"]),
+                      rr.review_diff_hash("d", [], "low", ["r"], ["g"])):
+            self.assertNotEqual(base, other)
 
 
 if __name__ == "__main__":

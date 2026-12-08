@@ -5,7 +5,8 @@ POST /review starts a background review and returns 202. The same call
 rates each listed component Low, Medium or High.
 GET /result?sha=<head>&diff_hash=<hex> returns the cached result, echoing
 sha and diff_hash. diff_hash is computed here from the reviewed request,
-never taken from the client.
+never taken from the client. It covers the diff, components,
+rating, reasons and files, so a request with other prompt inputs is a miss.
 GET /health is for probes. Output is untrusted: schema-checked here and
 sanitized again by the approver, which uses only the structured ratings.
 """
@@ -90,8 +91,10 @@ def component_token(text: str, limit: int = 60) -> str:
     return COMPONENT_TOKEN.sub("", str(text))[:limit]
 
 
-def diff_hash(diff: str, components: list[dict] | None = None) -> str:
-    """Cache key: the diff plus the normalized component list.
+def diff_hash(diff: str, components: list[dict] | None = None, rating: str = "",
+                    reasons: list[str] | None = None, files: list[str] | None = None) -> str:
+    """Cache key for a reviewer result: everything sent that reaches the prompt
+    (diff, components, rating, reasons, files), normalized as the reviewer does.
 
     Keep this identical to renovate_review.review_diff_hash.
     """
@@ -101,6 +104,9 @@ def diff_hash(diff: str, components: list[dict] | None = None) -> str:
             {"change": c.get("change", ""), "id": c.get("id"), "name": c.get("name", "")}
             for c in (components or [])
         ],
+        "rating": str(rating or "")[:20],
+        "reasons": [str(r)[:200] for r in (reasons or [])[:30]],
+        "files": [str(f)[:200] for f in (files or [])],
     }
     return hashlib.sha256(
         json.dumps(body, separators=(",", ":"), sort_keys=True).encode("utf-8", "replace")
@@ -161,7 +167,7 @@ def valid_request(body: dict) -> tuple[dict | None, str]:
         "rating": rating,
         "reasons": reasons,
         "components": components,
-        "diff_hash": diff_hash(diff, components),
+        "diff_hash": diff_hash(diff, components, rating, reasons, paths),
     }, ""
 
 
