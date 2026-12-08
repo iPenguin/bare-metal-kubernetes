@@ -42,6 +42,10 @@ SSH is not forwarded from the WAN; connect over WireGuard. `configure-os` instal
 `AllowUsers` from `sshd_allow_users` (default: the `remote_users` accounts).
 `ansible-playbook run.yaml --tags sshd` applies only that part of `configure-os`.
 
+## Router egress
+
+Optional Proton VPN egress for the router: [docs/openwrt-proton-vpn.md](docs/openwrt-proton-vpn.md).
+
 ## Unattended upgrades
 
 `configure-os` keeps unattended-upgrades on, limited to Ubuntu security and
