@@ -25,6 +25,7 @@ spec:
       name: traefik
     spec:
       syncPolicy:
+        # Keep prune off: chart 43 no longer renders the Gateway API CRDs; see docs/apps.md Ingress.
         automated: {}
         syncOptions:
           - CreateNamespace=true

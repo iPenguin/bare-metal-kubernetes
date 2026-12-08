@@ -1,4 +1,19 @@
 ---
+# No version check callouts from the proxy.
+global:
+  checkNewVersion: false
+  # Drop alias header names (X_Auth_User, X.Auth.User) so they cannot spoof
+  # forwardAuth headers such as X-Auth-Request-User.
+  aliasHeadersStrategy: delete
+
+# No fallback to default TLS options on conflict (GHSA-g55h-rg46-x9c5).
+core:
+  strictTLSOptions: true
+
+# Only the traefik namespace may define the default TLSStore/TLSOption.
+providers:
+  kubernetesCRD:
+    defaultTLSResourcesNamespace: traefik
 service:
   spec:
     type: LoadBalancer
@@ -23,6 +38,7 @@ service:
 ports:
   web:
     http:
+      # encodedCharacters (web, websecure) left at defaults (allowed): rejecting %2F breaks Gitea/Harbor paths.
       redirections:
         entryPoint:
           to: websecure
