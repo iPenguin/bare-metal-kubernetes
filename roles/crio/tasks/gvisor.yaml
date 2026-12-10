@@ -5,6 +5,26 @@
 # unpacks to its own directory; the configs point at it, so a version bump
 # rewrites them and restarts CRI-O. Old release directories are left behind.
 
+# Keep runsc shims alive across CRI-O restarts (cri-o#10495).
+- name: Create crio.service drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/system/crio.service.d
+    owner: root
+    group: root
+    mode: "0755"
+    state: directory
+
+- name: Set KillMode=process for crio.service
+  ansible.builtin.template:
+    src: crio-killmode.conf
+    dest: /etc/systemd/system/crio.service.d/10-killmode.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart CRI-O
+
 - name: Install bzip2 for the gVisor release tarball
   ansible.builtin.apt:
     name: bzip2

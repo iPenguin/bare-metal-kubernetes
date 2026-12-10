@@ -7,7 +7,9 @@ metadata:
 data:
   requestTimeout: "60"
   baseUrl: "http://dig.kube-utils.svc.cluster.local:8000"
-  token: "$plugin.myplugin.token"
+  # ApplicationSet controller resolves this from Secret dig-token
+  # (OpenBao kv/apps/argocd/dig-token, key token). Do not put the value here.
+  token: "$dig-token:token"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -23,20 +25,77 @@ spec:
       labels:
         app: dig
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: dig
-          image: python:3.15-slim
-          command: ["python"]
+          # Renovate kubernetes manager bumps tag and digest.
+          image: docker.io/library/python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/local/bin/python3"]
           args: ["/app/dns_lookup.py"]
           ports:
-            - containerPort: 8000
+            - name: http
+              containerPort: 8000
+          env:
+            - name: DIG_TOKEN_FILE
+              value: /var/run/dig/token
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            - name: TMPDIR
+              value: /tmp
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            capabilities:
+              drop:
+                - ALL
           volumeMounts:
             - name: script-volume
               mountPath: /app
+              readOnly: true
+            - name: dig-token
+              mountPath: /var/run/dig
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
       - name: script-volume
         configMap:
           name: dig
+      - name: dig-token
+        secret:
+          secretName: dig-token  # pragma: allowlist secret
+          defaultMode: 0440
+          items:
+            - key: token
+              path: token
+      - name: tmp
+        emptyDir:
+          sizeLimit: 16Mi
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -47,14 +106,47 @@ data:
     #!/usr/bin/env python
     #
     from http.server import BaseHTTPRequestHandler, HTTPServer
+    import hmac
     import json
-    from urllib.parse import urlparse, parse_qs
+    from urllib.parse import urlparse
     import socket
     import logging
+    import os
+
+    TOKEN_PATH = os.environ.get("DIG_TOKEN_FILE", "/var/run/dig/token")
+    HEALTH_PATH = "/healthz"
 
     # Configure logging with custom format
     logging.basicConfig(format='%(asctime)s - %(levelname)s - %(message)s', level=logging.INFO)
     logger = logging.getLogger(__name__)
+
+
+    def load_token():
+        try:
+            with open(TOKEN_PATH, "r", encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+
+    def check_bearer(header):
+        """Return 200 if the Authorization header matches the file token.
+
+        Missing or malformed header, or a missing server token, is 401.
+        A present but wrong Bearer token is 403. Comparison uses
+        hmac.compare_digest. The ApplicationSet controller sends
+        Authorization: Bearer <token>.
+        """
+        expected = load_token()
+        if not expected:
+            return 401
+        if not header or not header.startswith("Bearer "):
+            return 401
+        presented = header[len("Bearer "):]
+        if hmac.compare_digest(presented, expected):
+            return 200
+        return 403
+
 
     class SimpleHTTPRequestHandler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -64,6 +156,20 @@ data:
                 self.log_date_time_string(),
                 format % args
             ))
+
+        def send_plain(self, code, body=b""):
+            self.send_response(code)
+            self.send_header("Content-type", "text/plain")
+            self.end_headers()
+            if body:
+                self.wfile.write(body)
+
+        def require_plugin_auth(self):
+            code = check_bearer(self.headers.get("Authorization") or "")
+            if code != 200:
+                self.send_plain(code)
+                return False
+            return True
 
         def get_domain(self, hostname):
             parts = hostname.split('.')
@@ -81,15 +187,23 @@ data:
 
             return parts[0]
 
+        def do_GET(self):
+            parsed_path = urlparse(self.path)
+            if parsed_path.path == HEALTH_PATH:
+                self.send_plain(200, b"ok")
+                return
+            self.send_plain(404, b"Path not found")
+
         def do_POST(self):
             parsed_path = urlparse(self.path)
 
             if parsed_path.path == '/api/v1/getparams.execute':
+                if not self.require_plugin_auth():
+                    return
+
                 self.send_response(200)
                 self.send_header('Content-type', 'application/json')
                 self.end_headers()
-
-                content_type = self.headers.get('Content-Type', '').lower()
 
                 content_length = int(self.headers.get('Content-Length', 0))
                 post_data = self.rfile.read(content_length).decode('utf-8')
@@ -100,7 +214,7 @@ data:
                 secondary = ""
                 try:
                   secondary = json_data['input']['parameters']['secondary']
-                except:
+                except Exception:
                   secondary = ""
 
                 host = self.get_host(hostname)
@@ -137,10 +251,7 @@ data:
                 self.log_message(f"DATA ==>> {response_data}")
                 self.wfile.write(json.dumps(response_data).encode())
             else:
-                self.send_response(404)
-                self.send_header('Content-type', 'text/plain')
-                self.end_headers()
-                self.wfile.write(b"Path not found")
+                self.send_plain(404, b"Path not found")
 
     def run(server_class=HTTPServer, handler_class=SimpleHTTPRequestHandler, port=8000):
         server_address = ('', port)
@@ -150,6 +261,7 @@ data:
 
     if __name__ == '__main__':
         run()
+
 ---
 apiVersion: v1
 kind: Service

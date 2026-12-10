@@ -25,6 +25,7 @@ spec:
       name: traefik
     spec:
       syncPolicy:
+        # Keep prune off: chart 43 no longer renders the Gateway API CRDs; see docs/apps.md Ingress.
         automated: {}
         syncOptions:
           - CreateNamespace=true
@@ -42,7 +43,7 @@ spec:
           ref: valuesSrc
         - repoURL: 'https://helm.traefik.io/traefik'
           chart: traefik
-          targetRevision: 35.4.0
+          targetRevision: 43.1.0
           helm:
             valueFiles:
               - '$valuesSrc/argo-apps/apps/traefik/values.yaml'

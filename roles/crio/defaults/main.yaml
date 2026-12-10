@@ -2,7 +2,6 @@
 base_os: xUbuntu_22.04
 # Match hosts/group_vars/all/kubernetes.yaml; role-only default.
 crun_bin_path: /usr/libexec/crio/crun
-# gVisor on workers. gVisor's CRI-O guide needs CRI-O 1.37+, so this stays off
-# until crio_version is upgraded. Override with -e crio_gvisor_enabled=true to test.
+# gVisor on workers; gVisor's CRI-O guide needs CRI-O 1.37+.
 crio_gvisor_enabled: "{{ crio_version is version('1.37', '>=') }}"
 crio_gvisor_dir: /opt/gvisor/{{ gvisor_version }}
