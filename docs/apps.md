@@ -187,16 +187,18 @@ OpenBao keys (`kv/apps/agent-box/...`):
 - `signing-key`, key `private-key`: OpenSSH ed25519 key, no passphrase.
 
 Bring-up order:
-1. CRI-O 1.37+ (gVisor's CRI-O guide minimum). kubelet can stay on 1.36; that
-   pairing is untested.
+1. CRI-O 1.37+ (gVisor's CRI-O guide minimum).
 2. `ansible-playbook run.yaml --tags crio`: with `crio_version` >= 1.37 the crio
    role installs gVisor (`gvisor_version`, checked against `gvisor_sha256`) on
    workers under `/opt/gvisor/<version>` and adds runtime `runsc`
    (`/etc/crio/runsc.toml`, `/etc/crio/crio.conf.d/20-gvisor.conf`) and a
    crio.service `KillMode=process` drop-in (cri-o#10495), restarting CRI-O.
-   Below 1.37 it skips; `-e crio_gvisor_enabled=true` forces it. Run it
-   on one worker first (`--limit w1.clt.milco.casa`); `crio status config`
-   should show the runsc runtime.
+   With `crio_version` 1.37.5 the next run installs these and restarts CRI-O
+   on every worker (w1-w5), so run it per node (`--limit <node>`) with that
+   node drained. `-e crio_gvisor_enabled=true` forces it below 1.37.
+   `crio status config` should show the runsc runtime. A pod with
+   `runtimeClassName: gvisor` on a node without runsc fails; it does not
+   fall back to runc.
 3. Do the admin prerequisites and fill the OpenBao keys. Confirm Harbor
    immutability and the scoped robot in the Harbor UI, including that the
    robot cannot delete immutable tags, before the next step.
