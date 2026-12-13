@@ -47,7 +47,7 @@ spec:
         - name: APP_DIR
           value: /srv/ai/comfy
         - name: COMFY_VERSION
-          value: v0.39.2
+          value: v0.48.2
         # extra flags for main.py, e.g. "--lowvram --reserve-vram 2 --disable-dynamic-vram"
         # (--extra-model-paths-config is always passed). One-off without a commit:
         #   kubectl -n ai set env deploy/comfy COMFY_EXTRA_ARGS="--lowvram --reserve-vram 2"
