@@ -203,8 +203,9 @@ Bring-up order:
    immutability and the scoped robot in the Harbor UI, including that the
    robot cannot delete immutable tags, before the next step.
 4. Image refs in `statefulset.yaml` are `<tag>@sha256:<digest>` from the
-   `agent-box` workflow log, and `replicas` is 1. To roll a new image, set
-   both refs to the new pair. Never use a bare tag.
+   `agent-box` workflow log; `replicas` is 0. Set `replicas: 1` only after
+   the Harbor checks in step 3. To roll a new image, set both refs to the new
+   pair, also only after those checks. Never scale or roll with a bare tag.
 5. The worker appears under My Machines in the Grok Build agent picker.
 
 If the pod is suspect (prompt injection, odd pushes): delete it

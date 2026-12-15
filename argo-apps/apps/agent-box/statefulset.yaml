@@ -1,7 +1,9 @@
 ---
 # Grok Build worker (My Machines) for homelab agents. docs/apps.md, Agent box.
-# Needs the OpenBao keys, CRI-O 1.37+ with gVisor and Harbor immutability.
-# Image refs are the dated <tag>@sha256:<digest> the agent-box workflow printed.
+# Ships at replicas: 0. Before scaling to 1, replace BOTH image refs (they are
+# an all-zero digest that cannot pull) with the dated <tag>@sha256:<digest> that
+# the agent-box workflow printed, and have the OpenBao keys and CRI-O 1.37+ with
+# gVisor in place.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -9,7 +11,7 @@ metadata:
   labels:
     app.kubernetes.io/name: agent-box
 spec:
-  replicas: 1
+  replicas: 0
   serviceName: agent-box
   selector:
     matchLabels:
