@@ -55,7 +55,7 @@ spec:
           value: compute,utility
         - name: PYTORCH_CUDA_ALLOC_CONF
           value: expandable_segments:True
-        image: harbor.clt.milco.casa/homelab/ai-base:latest
+        image: harbor.clt.milco.casa/homelab/ai-base:20261205@sha256:ed68ee5049c51855a4f078a21158738c0566033014d0762fdae4421ce0cbda40
         imagePullPolicy: Always
         name: primary
         # no web UI: ready once the install finishes; runs start with kubectl exec

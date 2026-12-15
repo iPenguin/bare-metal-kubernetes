@@ -1,0 +1,3 @@
+# containerd-shim-runsc-v1 options, read through runtime_config_path in 20-gvisor.conf.
+binary_name = "{{ crio_gvisor_dir }}/runsc"
+grouping = true

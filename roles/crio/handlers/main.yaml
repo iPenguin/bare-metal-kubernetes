@@ -1,4 +1,9 @@
 ---
+# Listed first so a changed drop-in is loaded before CRI-O restarts.
+- name: Reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
 - name: Restart CRI-O
   ansible.builtin.service:
     name: crio

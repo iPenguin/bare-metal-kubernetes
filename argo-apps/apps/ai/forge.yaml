@@ -53,7 +53,7 @@ spec:
           value: dfdcbab685e57677014f05a3309b48cc87383167
         - name: NVIDIA_DRIVER_CAPABILITIES
           value: compute,utility
-        image: harbor.clt.milco.casa/homelab/ai-base:latest
+        image: harbor.clt.milco.casa/homelab/ai-base:20261205@sha256:ed68ee5049c51855a4f078a21158738c0566033014d0762fdae4421ce0cbda40
         imagePullPolicy: Always
         name: primary
         ports:

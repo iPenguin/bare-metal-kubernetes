@@ -48,6 +48,7 @@
   StatefulSets (`RespectIgnoreDifferences=true` in `argo-apps/appsets/ai.yaml`).
   `kubectl scale -n ai deploy/<name> --replicas=N` survives Argo auto-sync.
 - New workloads still start at the replica count in git (usually 1).
+- The Deployments pin `ai-base` as `<yyyymmdd>@sha256:<digest>`, not `:latest`, so a push to `latest` changes nothing live. After an `ai-base` build, bump the tag and digest in each `argo-apps/apps/ai/*.yaml` by hand (digest: `docker manifest inspect` or the registry's `Docker-Content-Digest` header; the project is public to read).
 - Open WebUI has a PDB (`minAvailable: 1`): scaling to 0 works, but while it runs it blocks node drains.
 
 ### GPUs
@@ -67,7 +68,9 @@
   ClusterIP, IPv4 only). It serves `qwen2.5-coder:14b` for the PR reviewer and
   Open WebUI. No Ingress; the CiliumNetworkPolicy `ollama` allows 11434 from
   Open WebUI in full, from `renovate-reviewer` only as POST `/api/chat` and
-  `/api/generate`, and from `renovate-fixup` only as POST `/api/chat` (Cilium L7).
+  `/api/generate`, and from `renovate-fixup` and `agent-box` only as POST
+  `/api/chat` (Cilium L7). Requests queue: the reviewer, Open WebUI and agent-box
+  share the one slot.
 - One model resident (`OLLAMA_KEEP_ALIVE=-1`, one parallel request). Callers must
   not send their own `keep_alive`, or they unload it.
 - The model comes from `models.pull` at pod start (about 9 GB, a few minutes on
@@ -77,6 +80,143 @@
 - Replicas are ignored by Argo: `kubectl -n ai scale deploy/ai-applications-ollama --replicas=1`.
 - Pulls need egress to `registry.ollama.ai` and one Cloudflare R2 host; both are
   named in the CiliumNetworkPolicy.
+
+## Agent box
+
+A Grok Build worker (`cursor-agent worker start`, My Machines) in namespace
+`agent-box`, so agents can work on this repo without a laptop. One StatefulSet
+replica; the worker registers as `agent-box` and works in a clone of
+`homelab/bare-metal-kubernetes` on a 20Gi `ceph-block` PVC (`/workspace`).
+
+- Isolation: RuntimeClass `gvisor` (runsc), restricted PSS, non-root, read-only
+  root filesystem, no capabilities. No SSH keys or vault password in the pod.
+- RBAC: ClusterRole `agent-box-read`, get/list/watch only, on pods, services,
+  endpointslices, events, PVCs, Deployments, StatefulSets, DaemonSets,
+  ReplicaSets, Jobs, CronJobs, Ingresses, NetworkPolicies,
+  CiliumNetworkPolicies, Argo CD Applications and ExternalSecrets. No Secrets,
+  ConfigMaps or `pods/log`; add them per namespace with a RoleBinding to a Role
+  when needed. Applies, playbook runs and merges stay with a human.
+- Egress (CiliumNetworkPolicy `agent-box`): DNS for the listed names only,
+  Gitea and Harbor via Traefik, the API server, Ollama (POST `/api/chat`) and
+  the Grok Build worker hosts. No chart repos, PyPI or GitHub: networked checks
+  (`validate_argo_apps.py`) run in pr-checks. No ingress. This is not an
+  exfiltration barrier: `toFQDNs` on S3 and CDN hostnames allows the resolved
+  IPs, which other tenants' buckets share, and Gitea itself accepts pushes.
+- Git: commits as `svc_agentbox`, SSH-signed (`gpg.format=ssh`). Gitea auth is a
+  credential helper reading the mounted token. Ollama is `$OLLAMA_HOST`.
+- Image: `images/agent-box` (python slim, git, kubectl at `kubernetes_version`,
+  helm, kubeconform, the pr-checks lint tools, Grok Build CLI), built by
+  `.gitea/workflows/agent-box.yaml` on `docker-build` on push to master. Each
+  build pushes one new tag, `<cli version>-<yyyymmddHHMM>`, and prints its digest.
+  The CLI has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its
+  sha256 by hand from `https://cursor.com/install`, at least 48h after its
+  release, and check the tarball hash from a second network (not the one that
+  produced the pin) before committing. Renovate PRs for
+  `harbor.clt.milco.casa/homelab/*` get a `risk-floor/high` label.
+  `allowedVersions` limits `ai-base` to `YYYYMMDD` and `agent-box` to
+  `<cli version>-<yyyymmddHHMM>`, so the `unpinned` placeholder is not a
+  proposed version.
+- Probes use `/healthz` on 8080; `/readyz` returns 503 while a session runs.
+  `--idle-release-timeout=0` keeps the worker registered.
+
+### Admin prerequisites
+
+Not in git; an owner does these before the first scale-up. Harbor tag
+immutability and the scoped robot are mandatory before `replicas: 1` and
+must be confirmed in the Harbor UI.
+
+- Gitea: user `svc_agentbox` (defined in `hosts/group_vars/all/lldap.yaml`, so
+  it needs the lldap role applied and a Gitea sign-in), alone in its own team
+  with write on `bare-metal-kubernetes` only (not Bots, which has write on other
+  repos). Add the signing key's public half to it as an SSH key and verify it;
+  Gitea shows commit signatures as verified only after that verification.
+  Mint a token scoped `write:repository` and `write:issue`, with an expiry
+  (90 days or less).
+- `renovate/**` push protection (read 2026-12-06, America/New_York): the rule
+  has push-whitelist on, and the whitelist is team Renovate only.
+  `svc_agentbox` is not on it, so it cannot push to `renovate/**`. Re-check
+  if that rule changes.
+- Gitea branch protection (Owners-only push) on master of
+  `external-dns-openwrt-webhook` and `footlamp`, which Bots can still push to.
+- Harbor (confirm in the UI before `replicas: 1`):
+  - Tag immutability on `homelab/agent-box` (all tags) and on
+    `homelab/ai-base` for dated tags only (rule `2*`; `latest` is still pushed
+    on every build). A same-day `ai-base` rebuild then fails to push its dated
+    tag; re-run it the next day.
+  - A push robot scoped only to `homelab/agent-box` and `homelab/ai-base`.
+    Confirm in the UI that this robot cannot delete immutable tags.
+- The Harbor robot credentials (`HARBOR_USERNAME`, `HARBOR_PASSWORD`) are org
+  Actions secrets. Any branch workflow in a repo those secrets are available
+  to can read them. `check-runner-labels.py` only guards pull-request
+  workflows in this repo. Immutable tags, the digest pins in
+  `argo-apps/apps/ai/*.yaml` and the scoped robot limit what such a run can
+  overwrite.
+
+### Alternative: fork model
+
+Instead of giving `svc_agentbox` write on this repo, the worker can clone a
+fork it owns, push branches there, and open PRs against
+`bare-metal-kubernetes`. That keeps org Actions secrets, the `docker-build`
+runner (registered only to this repo), and write on this repo out of the pod.
+Not implemented; an option if the residual `on: push` workflow risk is
+unacceptable.
+
+### Grok Build key
+
+The worker needs a personal key (My Machines takes nothing else; service
+account keys only start pool workers, an Enterprise feature). Its permissions
+cap what the key can do, not what it spends: the docs describe no per-key
+spend cap. Spend is limited by the account's monthly additional usage limit
+(Spending caps, `docs.grok.com/x-subscription/spending-caps`); set it.
+
+- Create a fine-grained key just for this pod: name `agent-box`, only the
+  permission "Sign in to the Cursor CLI and SDK", expiry 30 days
+  (`docs.grok.com/build/agents-window/security/api-keys`). Agent shells
+  inherit `CURSOR_API_KEY`, so never reuse your everyday key.
+- Rotate: **Rotate key** in Grok Dashboard > API Keys (the old secret stops
+  at once), write the new one to `kv/apps/agent-box/grok-build-api-key`, then
+  restart the pod (`kubectl -n agent-box delete pod agent-box-0`); the env var
+  is read at pod start. Do this every 30 days and whenever the pod is suspect.
+  Check "Last used" and the key's audit log for use you don't recognise.
+- Later option: short-lived user-scoped tokens (`POST /v1/sub-tokens`, 1 hour,
+  read with `--auth-token-file`) need an Enterprise service account key.
+
+OpenBao keys (`kv/apps/agent-box/...`):
+- `grok-build-api-key`, key `api-key`: the key above.
+- `gitea-token`, key `token`: the `svc_agentbox` token.
+- `signing-key`, key `private-key`: OpenSSH ed25519 key, no passphrase.
+
+Bring-up order:
+1. CRI-O 1.37+ (gVisor's CRI-O guide minimum).
+2. `ansible-playbook run.yaml --tags crio`: with `crio_version` >= 1.37 the crio
+   role installs gVisor (`gvisor_version`, checked against `gvisor_sha256`) on
+   workers under `/opt/gvisor/<version>` and adds runtime `runsc`
+   (`/etc/crio/runsc.toml`, `/etc/crio/crio.conf.d/20-gvisor.conf`) and a
+   crio.service `KillMode=process` drop-in (cri-o#10495), restarting CRI-O.
+   With `crio_version` 1.37.5 the next run installs these and restarts CRI-O
+   on every worker (w1-w5), so run it per node (`--limit <node>`) with that
+   node drained. `-e crio_gvisor_enabled=true` forces it below 1.37.
+   `crio status config` should show the runsc runtime. A pod with
+   `runtimeClassName: gvisor` on a node without runsc fails; it does not
+   fall back to runc.
+3. Do the admin prerequisites and fill the OpenBao keys. Confirm Harbor
+   immutability and the scoped robot in the Harbor UI, including that the
+   robot cannot delete immutable tags, before the next step.
+4. After the `agent-box` workflow pushes an image, set both image refs in
+   `statefulset.yaml` to `<tag>@sha256:<digest>` from its log (they ship as an
+   all-zero digest that cannot pull) and set `replicas: 1` (it ships at 0).
+   Never scale with a bare tag, and not before the Harbor checks in step 3.
+5. The worker appears under My Machines in the Grok Build agent picker.
+
+If the pod is suspect (prompt injection, odd pushes): delete it
+(`kubectl -n agent-box delete pod agent-box-0`; the replacement gets a new
+service account token, which invalidates the old one), then revoke the Gitea
+token and the Grok Build key and replace the signing key. Delete stray
+branches the account pushed.
+
+Not deployed: kagent and Agent Substrate. Both need Kubernetes 1.37, a
+PostgreSQL 15+ the charts don't provide, and CA/JWT pools made imperatively with
+the `kubectl ate` plugin, so they don't fit Argo as-is.
 
 ## AI trainers
 
@@ -136,7 +276,7 @@ configs, recipes, and prompts do not belong in this repo.
     4 slots. It runs PR jobs, so jobs get no Docker socket (`docker_host: "-"`)
     and can't use `docker build` or `docker run`.
   - `gitea-actions-build` (`actions-build-values.yaml` on top of it): label
-    `docker-build`, 1 slot, jobs get the socket. Only `ai-base` uses it, never
+    `docker-build`, 1 slot, jobs get the socket. Only `ai-base` and `agent-box` use it, never
     on `pull_request`; `scripts/check-runner-labels.py` fails pr-checks
     otherwise, and on any workflow here using `docker`. The
     token is repo-scoped to `homelab/bare-metal-kubernetes`. Mint it in the

@@ -49,3 +49,9 @@ lldap_users:
     email: "svc_grokbot@{{ lan_domain }}"
     groups:
       - app-gitea-users
+  - name: svc_agentbox
+    first_name: Agent
+    last_name: Box
+    email: "svc_agentbox@{{ lan_domain }}"
+    groups:
+      - app-gitea-users

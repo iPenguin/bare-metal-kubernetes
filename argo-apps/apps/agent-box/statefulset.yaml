@@ -1,0 +1,185 @@
+---
+# Grok Build worker (My Machines) for homelab agents. docs/apps.md, Agent box.
+# Ships at replicas: 0. Before scaling to 1, replace BOTH image refs (they are
+# an all-zero digest that cannot pull) with the dated <tag>@sha256:<digest> that
+# the agent-box workflow printed, and have the OpenBao keys and CRI-O 1.37+ with
+# gVisor in place.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: agent-box
+  labels:
+    app.kubernetes.io/name: agent-box
+spec:
+  replicas: 0
+  serviceName: agent-box
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent-box
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent-box
+    spec:
+      serviceAccountName: agent-box
+      automountServiceAccountToken: true
+      runtimeClassName: gvisor
+      enableServiceLinks: false
+      # Names with a dot resolve as absolute first; the DNS policy only answers
+      # the names it lists.
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # --worker-dir must be a git checkout with a remote. Clone once onto the PVC.
+        - name: clone
+          image: harbor.clt.milco.casa/homelab/agent-box:unpinned@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              mkdir -p "$HOME"
+              if [ ! -d /workspace/bare-metal-kubernetes/.git ]; then
+                git clone https://git.clt.milco.casa/homelab/bare-metal-kubernetes.git /workspace/bare-metal-kubernetes
+              fi
+          env:
+            - name: HOME
+              value: /workspace/agent-home
+            - name: GIT_CONFIG_GLOBAL
+              value: /etc/agent-box/gitconfig
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+            - name: tmp
+              mountPath: /tmp
+            - name: gitconfig
+              mountPath: /etc/agent-box
+              readOnly: true
+            - name: gitea-token
+              mountPath: /secrets/gitea
+              readOnly: true
+      containers:
+        - name: worker
+          image: harbor.clt.milco.casa/homelab/agent-box:unpinned@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          imagePullPolicy: IfNotPresent
+          args:
+            - worker
+            - --name=agent-box
+            - --worker-dir=/workspace/bare-metal-kubernetes
+            - --data-dir=/workspace/cursor-data
+            - --management-addr=0.0.0.0:8080
+            # Stay registered; the default releases the worker after an idle hour.
+            - --idle-release-timeout=0
+            - --no-computer-use
+            - --no-share-desktop
+            - --no-connect-workspace
+            - start
+          env:
+            - name: HOME
+              value: /workspace/agent-home
+            - name: GIT_CONFIG_GLOBAL
+              value: /etc/agent-box/gitconfig
+            - name: NO_OPEN_BROWSER
+              value: "1"
+            - name: OLLAMA_HOST
+              value: http://ai-applications-ollama.ai.svc.cluster.local:11434
+            - name: CURSOR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: grok-build-api-key
+                  key: api-key
+          ports:
+            - name: management
+              containerPort: 8080
+              protocol: TCP
+          # /readyz returns 503 while a session runs, so both probes use /healthz.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: management
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 4
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: management
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+              ephemeral-storage: 4Gi
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+            - name: tmp
+              mountPath: /tmp
+            - name: gitconfig
+              mountPath: /etc/agent-box
+              readOnly: true
+            - name: gitea-token
+              mountPath: /secrets/gitea
+              readOnly: true
+            - name: signing-key
+              mountPath: /secrets/signing
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: gitconfig
+          configMap:
+            name: agent-box-gitconfig
+        - name: gitea-token
+          secret:
+            secretName: gitea-token  # pragma: allowlist secret
+            defaultMode: 0440
+        - name: signing-key
+          secret:
+            secretName: signing-key  # pragma: allowlist secret
+            defaultMode: 0440
+  volumeClaimTemplates:
+    - metadata:
+        name: workspace
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: ceph-block
+        resources:
+          requests:
+            storage: 20Gi
