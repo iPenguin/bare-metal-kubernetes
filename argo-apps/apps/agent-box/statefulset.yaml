@@ -1,9 +1,7 @@
 ---
 # Grok Build worker (My Machines) for homelab agents. docs/apps.md, Agent box.
-# Ships at replicas: 0. Before scaling to 1, replace BOTH image refs (they are
-# an all-zero digest that cannot pull) with the dated <tag>@sha256:<digest> that
-# the agent-box workflow printed, and have the OpenBao keys and CRI-O 1.37+ with
-# gVisor in place.
+# Image refs are pinned. Scale to 1 only after the Harbor, OpenBao and gVisor
+# checks in docs/apps.md.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
