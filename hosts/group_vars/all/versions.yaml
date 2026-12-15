@@ -25,7 +25,7 @@ gvisor_version: 20261130.0
 gvisor_sha256: 8a03eb66fc443b291538a7c296e71968c617856eaf647838d35b5d1bf7372db5  # pragma: allowlist secret
 
 # renovate: datasource=github-releases depName=helm/helm
-helm_version: 3.22.1
+helm_version: 3.22.2
 
 # renovate: datasource=docker depName=ghcr.io/kube-vip/kube-vip extractVersion=^(?<version>v.+)$
 kube_vip_version: v1.3.1@sha256:1962f9daf226503f7e6b107f595cb28b7917fd2d0113957075e19a3e5a6c1e33
