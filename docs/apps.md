@@ -102,8 +102,9 @@ replica; the worker registers as `agent-box` and works in a clone of
   (`validate_argo_apps.py`) run in pr-checks. No ingress. This is not an
   exfiltration barrier: `toFQDNs` on S3 and CDN hostnames allows the resolved
   IPs, which other tenants' buckets share, and Gitea itself accepts pushes.
-- Git: commits as `svc_agentbox`, SSH-signed (`gpg.format=ssh`). Gitea auth is a
-  credential helper reading the mounted token. Ollama is `$OLLAMA_HOST`.
+- Git: commits as `svc_agentbox <agentbox@milco.casa>`, SSH-signed
+  (`gpg.format=ssh`). Gitea auth is a credential helper reading the mounted
+  token. Ollama is `$OLLAMA_HOST`.
 - Image: `images/agent-box` (python slim, git, kubectl at `kubernetes_version`,
   helm, kubeconform, the pr-checks lint tools, Grok Build CLI), built by
   `.gitea/workflows/agent-box.yaml` on `docker-build` on push to master. Each
@@ -125,10 +126,9 @@ Not in git; an owner does these before the first scale-up. Harbor tag
 immutability and the scoped robot are mandatory before `replicas: 1` and
 must be confirmed in the Harbor UI.
 
-- Gitea: user `svc_agentbox` (defined in `hosts/group_vars/all/lldap.yaml`, so
-  it needs the lldap role applied and a Gitea sign-in), alone in its own team
-  with write on `bare-metal-kubernetes` only (not Bots, which has write on other
-  repos). Add the signing key's public half to it as an SSH key and verify it;
+- Gitea: local Bot user `svc_agentbox`, email `agentbox@milco.casa` (not in
+  lldap), alone in its own team with write on `bare-metal-kubernetes` only (not
+  Bots, which has write on other repos). Add the signing key's public half to it as an SSH key and verify it;
   Gitea shows commit signatures as verified only after that verification.
   Mint a token scoped `write:repository` and `write:issue`, with an expiry
   (90 days or less).
@@ -202,10 +202,9 @@ Bring-up order:
 3. Do the admin prerequisites and fill the OpenBao keys. Confirm Harbor
    immutability and the scoped robot in the Harbor UI, including that the
    robot cannot delete immutable tags, before the next step.
-4. After the `agent-box` workflow pushes an image, set both image refs in
-   `statefulset.yaml` to `<tag>@sha256:<digest>` from its log (they ship as an
-   all-zero digest that cannot pull) and set `replicas: 1` (it ships at 0).
-   Never scale with a bare tag, and not before the Harbor checks in step 3.
+4. Image refs in `statefulset.yaml` are `<tag>@sha256:<digest>` from the
+   `agent-box` workflow log, and `replicas` is 1. To roll a new image, set
+   both refs to the new pair. Never use a bare tag.
 5. The worker appears under My Machines in the Grok Build agent picker.
 
 If the pod is suspect (prompt injection, odd pushes): delete it

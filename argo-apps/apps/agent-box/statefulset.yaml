@@ -1,9 +1,7 @@
 ---
 # Grok Build worker (My Machines) for homelab agents. docs/apps.md, Agent box.
-# Ships at replicas: 0. Before scaling to 1, replace BOTH image refs (they are
-# an all-zero digest that cannot pull) with the dated <tag>@sha256:<digest> that
-# the agent-box workflow printed, and have the OpenBao keys and CRI-O 1.37+ with
-# gVisor in place.
+# Needs the OpenBao keys, CRI-O 1.37+ with gVisor and Harbor immutability.
+# Image refs are the dated <tag>@sha256:<digest> the agent-box workflow printed.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -11,7 +9,7 @@ metadata:
   labels:
     app.kubernetes.io/name: agent-box
 spec:
-  replicas: 0
+  replicas: 1
   serviceName: agent-box
   selector:
     matchLabels:
@@ -41,7 +39,7 @@ spec:
       initContainers:
         # --worker-dir must be a git checkout with a remote. Clone once onto the PVC.
         - name: clone
-          image: harbor.clt.milco.casa/homelab/agent-box:unpinned@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9-202612150148@sha256:848a05878c27fb1537c288f06114b2d0647eac2fc90946e8c49fc20670f8f4db
           imagePullPolicy: IfNotPresent
           command:
             - /bin/bash
@@ -84,7 +82,7 @@ spec:
               readOnly: true
       containers:
         - name: worker
-          image: harbor.clt.milco.casa/homelab/agent-box:unpinned@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9-202612150148@sha256:848a05878c27fb1537c288f06114b2d0647eac2fc90946e8c49fc20670f8f4db
           imagePullPolicy: IfNotPresent
           args:
             - worker
