@@ -3,7 +3,7 @@
 ai_image_version: 1.0.9
 
 # renovate: datasource=helm depName=argo-cd registryUrl=https://argoproj.github.io/argo-helm
-argocd_chart_version: 9.7.1
+argocd_chart_version: 10.20.12
 
 # renovate: datasource=github-tags depName=ceph/ceph
 ceph_version: 19.2.7
