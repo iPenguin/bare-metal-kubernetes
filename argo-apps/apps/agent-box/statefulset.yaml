@@ -1,7 +1,7 @@
 ---
 # Grok Build worker (My Machines) for homelab agents. docs/apps.md, Agent box.
-# Image refs are pinned. Scale to 1 only after the Harbor, OpenBao and gVisor
-# checks in docs/apps.md.
+# Image refs are pinned. Scale up from 0 or roll a new image only after the
+# Harbor, OpenBao and gVisor checks in docs/apps.md.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -9,7 +9,7 @@ metadata:
   labels:
     app.kubernetes.io/name: agent-box
 spec:
-  replicas: 0
+  replicas: 1
   serviceName: agent-box
   selector:
     matchLabels:
