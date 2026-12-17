@@ -1,6 +1,6 @@
 [user]
 	name = svc_agentbox
-	email = svc_agentbox@milco.casa
+	email = agentbox@milco.casa
 	signingkey = /secrets/signing/private-key
 [gpg]
 	format = ssh
