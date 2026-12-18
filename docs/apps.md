@@ -200,7 +200,9 @@ Bring-up order:
    `runtimeClassName: gvisor` on a node without runsc fails; it does not
    fall back to runc.
    gVisor is pinned to 20261019.0 (see `versions.yaml`); newer releases fail
-   on CRI-O 1.37.
+   on CRI-O 1.37. Check gVisor security releases manually while pinned, and
+   remove the version pin and `renovate.json` cap together once `cri-o#10610`
+   is fixed.
 3. Do the admin prerequisites and fill the OpenBao keys. Confirm Harbor
    immutability and the scoped robot in the Harbor UI, including that the
    robot cannot delete immutable tags, before the next step.
