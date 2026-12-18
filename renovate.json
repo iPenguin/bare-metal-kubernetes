@@ -98,6 +98,13 @@
       "allowedVersions": "<2.22"
     },
     {
+      "description": "gVisor pinned to 20261019.0: newer releases break on CRI-O 1.37 (shim v3, pinned UTS namespace)",
+      "matchPackageNames": [
+        "google/gvisor"
+      ],
+      "allowedVersions": "<=20261019.0"
+    },
+    {
       "description": "One PR per dependency type",
       "matchManagers": [
         "pre-commit"
