@@ -199,6 +199,8 @@ Bring-up order:
    `crio status config` should show the runsc runtime. A pod with
    `runtimeClassName: gvisor` on a node without runsc fails; it does not
    fall back to runc.
+   gVisor is pinned to 20261019.0 (see `versions.yaml`); newer releases fail
+   on CRI-O 1.37.
 3. Do the admin prerequisites and fill the OpenBao keys. Confirm Harbor
    immutability and the scoped robot in the Harbor UI, including that the
    robot cannot delete immutable tags, before the next step.

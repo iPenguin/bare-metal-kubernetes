@@ -18,11 +18,13 @@ containerd_version: 2.4.2
 # renovate: datasource=github-releases depName=cri-o/cri-o
 crio_version: 1.37.5
 # gVisor (runsc) for CRI-O RuntimeClass `gvisor`; installed only when crio_version >= 1.37.
+# Pinned to 20261019.0: CRI-O 1.37 rejects shim bootstrap v3 used from 20261123.1, and
+# 20261026.0+ rejects the UTS namespace CRI-O pins per pod. Lift when both are fixed upstream.
 # renovate: datasource=github-releases depName=google/gvisor extractVersion=^release-(?<version>.+)$
-gvisor_version: 20261130.0
+gvisor_version: 20261019.0
 # sha256 of gvisor-x86_64.tar.bz2 for gvisor_version. Update by hand with every bump, from the
 # release's SHA256SUMS fetched over a second network.
-gvisor_sha256: 8a03eb66fc443b291538a7c296e71968c617856eaf647838d35b5d1bf7372db5  # pragma: allowlist secret
+gvisor_sha256: 1298e8ed9c3fee900f00d2ea96ec2d79d80ed93f2175812f29b7e7da718041a3  # pragma: allowlist secret
 
 # renovate: datasource=github-releases depName=helm/helm
 helm_version: 3.22.2
