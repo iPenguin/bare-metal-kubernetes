@@ -79,17 +79,3 @@ bot_tools_duckdb_sha256: b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2
 bot_tools_sqlite_version: 3.55.0
 bot_tools_sqlite_year: "2026"
 bot_tools_sqlite_sha256: 77e83378033c617c880d5ee6973a4900118193d2ab5003992b7094e82f48aa59  # pragma: allowlist secret
-# renovate: datasource=pypi depName=trafilatura
-bot_tools_trafilatura_version: 2.4.0
-# renovate: datasource=pypi depName=feedparser
-bot_tools_feedparser_version: 6.0.14
-# renovate: datasource=pypi depName=tenacity
-bot_tools_tenacity_version: 9.2.1
-# renovate: datasource=pypi depName=httpx
-bot_tools_httpx_version: 0.29.0
-# renovate: datasource=pypi depName=jsonschema
-bot_tools_jsonschema_version: 4.26.0
-# renovate: datasource=pypi depName=pydantic
-bot_tools_pydantic_version: 2.14.4
-# renovate: datasource=pypi depName=pymupdf
-bot_tools_pymupdf_version: 2.2

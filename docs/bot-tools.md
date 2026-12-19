@@ -4,9 +4,9 @@
 `~/.local/bin`, without sudo. Binaries are checked against pinned sha256
 values; Python packages go in a venv at `~/.local/share/bot-tools/venv`,
 installed from the hash-locked `roles/bot_tools/files/requirements.lock`
-(wheels only). Versions are pinned in `hosts/group_vars/all/versions.yaml`
-(`bot_tools_*`); after bumping a Python pin, update the direct pins in
-`roles/bot_tools/files/requirements.in` and regenerate the lock:
+(wheels only). Binary versions are pinned in `hosts/group_vars/all/versions.yaml`
+(`bot_tools_*`); Python pins live in `roles/bot_tools/files/requirements.in`.
+After bumping a Python pin, regenerate the lock:
 
 ```sh
 uv pip compile --universal --python-version 3.11 --generate-hashes \
