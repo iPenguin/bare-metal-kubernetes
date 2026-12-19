@@ -39,16 +39,6 @@ bot_tools_binaries:
     archive: zip
     member: sqlite3
 
-bot_tools_pip_packages:
-  - "trafilatura=={{ bot_tools_trafilatura_version }}"
-  - "feedparser=={{ bot_tools_feedparser_version }}"
-  - "tenacity=={{ bot_tools_tenacity_version }}"
-  - "httpx[cli]=={{ bot_tools_httpx_version }}"
-  - "jsonschema=={{ bot_tools_jsonschema_version }}"
-  - "pydantic=={{ bot_tools_pydantic_version }}"
-  - "PyMuPDF=={{ bot_tools_pymupdf_version }}"
-  - "duckdb=={{ bot_tools_duckdb_version }}"
-
 # CLI entry points from the venv linked into bot_tools_bin_dir.
 # bot-python is a wrapper instead: a symlinked venv python loses the venv.
 bot_tools_links:

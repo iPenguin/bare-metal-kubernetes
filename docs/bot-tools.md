@@ -2,8 +2,19 @@
 
 `bot-tools.yaml` installs CLI tools and Python libraries for bots into
 `~/.local/bin`, without sudo. Binaries are checked against pinned sha256
-values; Python packages go in a venv at `~/.local/share/bot-tools/venv`.
-Versions are pinned in `hosts/group_vars/all/versions.yaml` (`bot_tools_*`).
+values; Python packages go in a venv at `~/.local/share/bot-tools/venv`,
+installed from the hash-locked `roles/bot_tools/files/requirements.lock`
+(wheels only). Versions are pinned in `hosts/group_vars/all/versions.yaml`
+(`bot_tools_*`); after bumping a Python pin, update the direct pins in
+`roles/bot_tools/files/requirements.in` and regenerate the lock:
+
+```sh
+uv pip compile --universal --python-version 3.11 --generate-hashes \
+  -o roles/bot_tools/files/requirements.lock roles/bot_tools/files/requirements.in
+```
+
+The playbook overwrites any existing files or symlinks with the same names in `~/.local/bin`.
+
 Linux x86_64 only; needs `python3` >= 3.11 with the `venv` module.
 
 ## Run

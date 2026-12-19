@@ -1,0 +1,11 @@
+# Direct bot-tools Python pins; keep in sync with bot_tools_* in
+# hosts/group_vars/all/versions.yaml. Regenerate the lock after a bump:
+#   uv pip compile --universal --python-version 3.11 --generate-hashes -o requirements.lock requirements.in
+trafilatura==2.4.0
+feedparser==6.0.14
+tenacity==9.2.1
+httpx[cli]==0.29.0
+jsonschema==4.26.0
+pydantic==2.14.4
+PyMuPDF==2.2
+duckdb==2.0.1
