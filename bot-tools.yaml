@@ -1,0 +1,11 @@
+---
+# Rootless install of bot CLI tools and Python libraries into ~/.local/bin.
+# See docs/bot-tools.md.
+- name: Install bot tools
+  hosts: "{{ bot_tools_hosts | default('localhost') }}"
+  become: false
+  gather_facts: true
+  vars_files:
+    - hosts/group_vars/all/versions.yaml
+  roles:
+    - bot_tools

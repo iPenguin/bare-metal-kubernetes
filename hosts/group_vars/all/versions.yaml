@@ -58,3 +58,24 @@ openbao_chart_version: 0.30.8
 openbao_image_version: 2.7.3
 # renovate: datasource=helm depName=external-secrets registryUrl=https://charts.external-secrets.io
 external_secrets_version: 0.20.4
+
+# Bot tools for bot-tools.yaml (docs/bot-tools.md). Linux x86_64 sha256 values;
+# update each by hand with every bump. sqlite: sha256 computed from the zip,
+# cross-checked against the SHA3-256 sqlite.org publishes.
+# renovate: datasource=github-releases depName=mikefarah/yq
+bot_tools_yq_version: 4.55.1
+bot_tools_yq_sha256: 6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9  # pragma: allowlist secret
+# renovate: datasource=gitea-releases depName=gitea/tea registryUrl=https://gitea.com
+bot_tools_tea_version: 0.16.0
+bot_tools_tea_sha256: 9c142c8a0b31485eea2387031c1c404f12b7141075eb4ffbd7ced49441590636  # pragma: allowlist secret
+# renovate: datasource=github-releases depName=sharkdp/fd
+bot_tools_fd_version: 10.5.2
+bot_tools_fd_sha256: 985e24041e9ef6e9a38e9e088743405dde23d7220aa96740f091862167d9ff28  # pragma: allowlist secret
+# DuckDB CLI and Python library share this version.
+# renovate: datasource=github-releases depName=duckdb/duckdb
+bot_tools_duckdb_version: 2.0.1
+bot_tools_duckdb_sha256: b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2c992b5eca  # pragma: allowlist secret
+# sqlite.org prebuilt tools; year is the release directory on sqlite.org.
+bot_tools_sqlite_version: 3.55.0
+bot_tools_sqlite_year: "2026"
+bot_tools_sqlite_sha256: 77e83378033c617c880d5ee6973a4900118193d2ab5003992b7094e82f48aa59  # pragma: allowlist secret
