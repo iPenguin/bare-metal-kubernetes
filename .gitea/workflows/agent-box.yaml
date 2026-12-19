@@ -15,6 +15,8 @@ on:
       - images/agent-box/**
       - requirements-ci.lock
       - requirements.yml
+      - hosts/group_vars/all/versions.yaml
+      - roles/bot_tools/files/extract.py
       - .gitea/workflows/agent-box.yaml
   workflow_dispatch:
 
