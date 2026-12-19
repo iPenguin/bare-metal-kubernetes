@@ -4,6 +4,7 @@
 - name: Install bot tools
   hosts: "{{ bot_tools_hosts | default('localhost') }}"
   become: false
+  connection: local
   gather_facts: true
   vars_files:
     - hosts/group_vars/all/versions.yaml
