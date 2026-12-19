@@ -1,0 +1,58 @@
+---
+# Versions and sha256 pins: hosts/group_vars/all/versions.yaml (bot_tools_*).
+bot_tools_home: "{{ ansible_env.HOME }}"
+bot_tools_bin_dir: "{{ bot_tools_home }}/.local/bin"
+bot_tools_data_dir: "{{ bot_tools_home }}/.local/share/bot-tools"
+bot_tools_venv_dir: "{{ bot_tools_data_dir }}/venv"
+bot_tools_download_dir: "{{ bot_tools_data_dir }}/downloads"
+# sqlite.org names the archive with the zero-padded version, e.g. 3.55.0 -> 3550000.
+bot_tools_sqlite_filever: >-
+  {{ bot_tools_sqlite_version.split('.')[0] }}{{ '%02d' | format(bot_tools_sqlite_version.split('.')[1] | int) }}{{ '%02d' | format(bot_tools_sqlite_version.split('.')[2] | int) }}00
+
+bot_tools_binaries:
+  - name: yq
+    version: "{{ bot_tools_yq_version }}"
+    url: "https://github.com/mikefarah/yq/releases/download/v{{ bot_tools_yq_version }}/yq_linux_amd64"
+    sha256: "{{ bot_tools_yq_sha256 }}"
+    archive: none
+  - name: tea
+    version: "{{ bot_tools_tea_version }}"
+    url: "https://dl.gitea.com/tea/{{ bot_tools_tea_version }}/tea-{{ bot_tools_tea_version }}-linux-amd64"
+    sha256: "{{ bot_tools_tea_sha256 }}"
+    archive: none
+  - name: fd
+    version: "{{ bot_tools_fd_version }}"
+    url: "https://github.com/sharkdp/fd/releases/download/v{{ bot_tools_fd_version }}/fd-v{{ bot_tools_fd_version }}-x86_64-unknown-linux-gnu.tar.gz"
+    sha256: "{{ bot_tools_fd_sha256 }}"
+    archive: tar
+    member: "fd-v{{ bot_tools_fd_version }}-x86_64-unknown-linux-gnu/fd"
+  - name: duckdb
+    version: "{{ bot_tools_duckdb_version }}"
+    url: "https://github.com/duckdb/duckdb/releases/download/v{{ bot_tools_duckdb_version }}/duckdb-cli-linux-amd64.tar.gz"
+    sha256: "{{ bot_tools_duckdb_sha256 }}"
+    archive: tar
+    member: duckdb
+  - name: sqlite3
+    version: "{{ bot_tools_sqlite_version }}"
+    url: "https://sqlite.org/{{ bot_tools_sqlite_year }}/sqlite-tools-linux-x64-{{ bot_tools_sqlite_filever | trim }}.zip"
+    sha256: "{{ bot_tools_sqlite_sha256 }}"
+    archive: zip
+    member: sqlite3
+
+bot_tools_pip_packages:
+  - "trafilatura=={{ bot_tools_trafilatura_version }}"
+  - "feedparser=={{ bot_tools_feedparser_version }}"
+  - "tenacity=={{ bot_tools_tenacity_version }}"
+  - "httpx[cli]=={{ bot_tools_httpx_version }}"
+  - "jsonschema=={{ bot_tools_jsonschema_version }}"
+  - "pydantic=={{ bot_tools_pydantic_version }}"
+  - "PyMuPDF=={{ bot_tools_pymupdf_version }}"
+  - "duckdb=={{ bot_tools_duckdb_version }}"
+
+# CLI entry points from the venv linked into bot_tools_bin_dir.
+# bot-python is a wrapper instead: a symlinked venv python loses the venv.
+bot_tools_links:
+  trafilatura: trafilatura
+  httpx: httpx
+  jsonschema: jsonschema
+  pymupdf: pymupdf

@@ -1,0 +1,143 @@
+---
+- name: Check platform
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Linux'
+      - ansible_architecture == 'x86_64'
+    fail_msg: "bot_tools supports Linux x86_64 only (got {{ ansible_system }} {{ ansible_architecture }})."
+    quiet: true
+
+- name: Check Python version
+  ansible.builtin.command:
+    argv: [python3, -c, "import sys; print('%d.%d' % sys.version_info[:2])"]
+  register: bot_tools_python
+  changed_when: false
+  check_mode: false
+
+- name: Require Python 3.11 or newer
+  ansible.builtin.assert:
+    that: bot_tools_python.stdout is version('3.11', '>=')
+    fail_msg: "bot_tools needs python3 >= 3.11 with the venv module (got {{ bot_tools_python.stdout }})."
+    quiet: true
+
+- name: Create tool directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ bot_tools_bin_dir }}"
+    - "{{ bot_tools_download_dir }}"
+  register: bot_tools_dirs
+
+- name: Download pinned release artifacts
+  ansible.builtin.get_url:
+    url: "{{ item.url }}"
+    dest: "{{ bot_tools_download_dir }}/{{ item.name }}-{{ item.version }}{{ {'none': '', 'tar': '.tar.gz', 'zip': '.zip'}[item.archive] }}"
+    mode: "0644"
+    checksum: "sha256:{{ item.sha256 }}"
+  loop: "{{ bot_tools_binaries }}"
+  loop_control:
+    label: "{{ item.name }} {{ item.version }}"
+  register: bot_tools_downloads
+  # In --check a missing download directory is not created.
+  when: not (ansible_check_mode and bot_tools_dirs is changed)
+
+- name: Install plain binaries
+  ansible.builtin.copy:
+    src: "{{ bot_tools_download_dir }}/{{ item.item.name }}-{{ item.item.version }}"
+    dest: "{{ bot_tools_bin_dir }}/{{ item.item.name }}"
+    remote_src: true
+    mode: "0755"
+  loop: "{{ bot_tools_downloads.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when:
+    - item.item.archive == 'none'
+    - item is not skipped
+    - not (ansible_check_mode and item is changed)
+
+- name: Unpack archived binaries
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/extract.py"
+      - "{{ bot_tools_download_dir }}/{{ item.item.name }}-{{ item.item.version }}{{ '.tar.gz' if item.item.archive == 'tar' else '.zip' }}"
+      - "{{ item.item.member }}"
+      - "{{ bot_tools_download_dir }}/{{ item.item.name }}-{{ item.item.version }}.bin"
+  loop: "{{ bot_tools_downloads.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when:
+    - item.item.archive != 'none'
+    - item is not skipped
+    - not (ansible_check_mode and item is changed)
+  changed_when: false
+
+- name: Check unpacked binaries
+  ansible.builtin.stat:
+    path: "{{ bot_tools_download_dir }}/{{ item.name }}-{{ item.version }}.bin"
+  loop: "{{ bot_tools_binaries }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: bot_tools_unpacked
+  when: item.archive != 'none'
+
+- name: Install archived binaries
+  ansible.builtin.copy:
+    src: "{{ bot_tools_download_dir }}/{{ item.item.name }}-{{ item.item.version }}.bin"
+    dest: "{{ bot_tools_bin_dir }}/{{ item.item.name }}"
+    remote_src: true
+    mode: "0755"
+  loop: "{{ bot_tools_unpacked.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when:
+    - item.item.archive != 'none'
+    - item.stat.exists
+
+- name: Create venv
+  ansible.builtin.command:
+    argv: [python3, -m, venv, "{{ bot_tools_venv_dir }}"]
+  args:
+    creates: "{{ bot_tools_venv_dir }}/bin/python"
+
+- name: Check venv
+  ansible.builtin.stat:
+    path: "{{ bot_tools_venv_dir }}/bin/python"
+  register: bot_tools_venv
+
+- name: Check pinned Python packages
+  ansible.builtin.command:
+    argv: "{{ [bot_tools_venv_dir ~ '/bin/python', '-m', 'pip', 'install', '--dry-run', '--disable-pip-version-check'] + bot_tools_pip_packages }}"
+  register: bot_tools_pip_plan
+  changed_when: "'Would install' in bot_tools_pip_plan.stdout"
+  check_mode: false
+  when: bot_tools_venv.stat.exists | default(false)
+
+- name: Install pinned Python packages
+  ansible.builtin.command:
+    argv: "{{ [bot_tools_venv_dir ~ '/bin/python', '-m', 'pip', 'install', '--disable-pip-version-check'] + bot_tools_pip_packages }}"
+  register: bot_tools_pip_install
+  changed_when: "'Successfully installed' in bot_tools_pip_install.stdout"
+  when:
+    - not ansible_check_mode
+    - bot_tools_pip_plan is changed
+
+- name: Install bot-python wrapper
+  ansible.builtin.template:
+    src: bot-python.j2
+    dest: "{{ bot_tools_bin_dir }}/bot-python"
+    mode: "0755"
+  when: not (ansible_check_mode and not bot_tools_venv.stat.exists)
+
+- name: Link venv commands into bin dir
+  ansible.builtin.file:
+    src: "{{ bot_tools_venv_dir }}/bin/{{ item.value }}"
+    dest: "{{ bot_tools_bin_dir }}/{{ item.key }}"
+    state: link
+    force: true
+  loop: "{{ bot_tools_links | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: not (ansible_check_mode and not bot_tools_venv.stat.exists)

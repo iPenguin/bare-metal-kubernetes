@@ -107,3 +107,4 @@ Kubeseal is only for the remaining SealedSecrets: `keycloak-passwords`,
   ingress, oauth2-proxy, dig plugin, Argo app validation, Renovate, test apps)
 - [docs/openwrt-proton-vpn.md](docs/openwrt-proton-vpn.md): Proton VPN egress on the router
 - [docs/rook-csi-drivers.md](docs/rook-csi-drivers.md): Rook 1.20 CSI drivers chart
+- [docs/bot-tools.md](docs/bot-tools.md): bot CLI and Python tools in `~/.local/bin`
