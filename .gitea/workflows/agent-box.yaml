@@ -46,8 +46,55 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      # versions.yaml also holds unrelated pins; rebuild for those only when
+      # another image input changed. Missing base SHA fails open to a build.
+      - name: Decide whether to build
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          decide() { echo "$1: $2"; echo "build=$3" >> "$GITHUB_OUTPUT"; exit 0; }
+
+          [ "$EVENT" = workflow_dispatch ] && decide building "workflow_dispatch" true
+          [ "$EVENT" = push ] || decide building "event $EVENT" true
+
+          case "$BEFORE" in
+            ""|0000000000000000000000000000000000000000) decide building "base SHA unavailable" true ;;
+          esac
+          git cat-file -e "${BEFORE}^{commit}" 2>/dev/null || decide building "base commit unavailable" true
+
+          changed=$(git diff --name-only "$BEFORE" "$SHA")
+          printf '%s\n' "$changed"
+
+          always=0
+          versions=0
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            case "$path" in
+              images/agent-box/*|roles/bot_tools/files/extract.py|.gitea/workflows/agent-box.yaml|requirements-ci.lock|requirements.yml)
+                always=1
+                ;;
+              hosts/group_vars/all/versions.yaml)
+                versions=1
+                ;;
+            esac
+          done <<< "$changed"
+
+          [ "$always" = 1 ] && decide building "image inputs changed" true
+          if [ "$versions" = 1 ]; then
+            if git diff "$BEFORE" "$SHA" -- hosts/group_vars/all/versions.yaml | grep -E '^[+-]bot_tools_'; then
+              decide building "bot_tools_ pins changed" true
+            fi
+            decide skipping "versions.yaml changed without bot_tools_ pins" false
+          fi
+          decide building "no skip rule matched" true
 
       - name: Log in to Harbor
+        if: steps.gate.outputs.build == 'true'
         env:
           HARBOR_USERNAME: ${{ secrets.HARBOR_USERNAME }}
           HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
@@ -55,6 +102,7 @@ jobs:
 
       # kubectl follows the cluster version in versions.yaml.
       - name: Build and push
+        if: steps.gate.outputs.build == 'true'
         env:
           SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
           REVISION: ${{ github.sha }}

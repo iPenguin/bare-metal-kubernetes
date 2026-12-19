@@ -14,6 +14,7 @@ uv pip compile --universal --python-version 3.11 --generate-hashes \
 ```
 
 Then refresh `images/agent-box/bot-tools.lock` from the same hashes.
+CI (`scripts/check-bot-tools-lock.py`) fails if that file is not a hash-locked subset of the playbook lock.
 
 The playbook overwrites any existing files or symlinks with the same names in `~/.local/bin`.
 
@@ -36,7 +37,7 @@ The `agent-box` image bakes the same binary pins plus a venv with `httpx[cli]`,
 `tenacity`, `jsonschema`, `pydantic` and `duckdb` (`images/agent-box`). It skips
 `trafilatura`, `feedparser` and `PyMuPDF`. Those tools come from the image
 (`/usr/local/bin`, `/opt/bot-tools/venv`); hashes live in
-`images/agent-box/bot-tools.lock`, a subset of the playbook lock.
+`images/agent-box/bot-tools.lock`, a subset of the playbook lock checked in CI.
 
 ## Tools
 
