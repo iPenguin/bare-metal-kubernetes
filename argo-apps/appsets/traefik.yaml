@@ -43,7 +43,7 @@ spec:
           ref: valuesSrc
         - repoURL: 'https://helm.traefik.io/traefik'
           chart: traefik
-          targetRevision: 43.3.0
+          targetRevision: 43.3.1
           helm:
             valueFiles:
               - '$valuesSrc/argo-apps/apps/traefik/values.yaml'
