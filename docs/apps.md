@@ -540,6 +540,11 @@ sticky comment, `<!-- grokbot-review sha=... -->`:
 - `### Risk: Low|Medium|High`: the deterministic floor.
 - `Signed · pr-checks · Approvable` (`yes` or `no: <reasons>`).
 - `Model risk`: the highest model rating across the deps, or `unknown`.
+- `Fix-up` (Renovate PRs only): what `renovate-fixup` did on the head SHA,
+  e.g. `pr-checks passed, no fix-up needed`, `no changes needed (model
+  proposed no change)`, `opened fix-up PR #N`, `not evaluated (ollama
+  unreachable; retried each run)`, `no fix opened (<reason>)` or `not run
+  yet (pr-checks failed)`.
 - A table per dep: change, floor, model rating and why.
 - Commit authors and an advisory security review (not a gate).
 
@@ -673,7 +678,9 @@ volume), and holds only `svc_fixup`'s token from OpenBao
   on the head SHA finished as a failure, no `renovate-fixup` commit status
   on that SHA and no open fix-up PR for it. At most `FIXUP_MAX_PRS` (1) per run, one attempt per
   head SHA: it posts `renovate-fixup` `pending` first, then `success` or
-  `warning` with the reason. The status is not a required check.
+  `warning` with the reason. The status is not a required check. A `warning`
+  from `svc_fixup` saying `no fix: ollama unreachable` is not an attempt, so
+  later runs retry it.
 - Model call: one `POST /api/chat` (`qwen2.5-coder:14b`, `num_ctx` 12288,
   `num_predict` 1024, JSON-schema `format` with `diff` and `summary`, no
   `keep_alive`, 300s timeout). Up to 5 touched files (12,000 characters
