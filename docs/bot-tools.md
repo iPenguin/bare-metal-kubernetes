@@ -13,6 +13,9 @@ uv pip compile --universal --python-version 3.11 --generate-hashes \
   -o roles/bot_tools/files/requirements.lock roles/bot_tools/files/requirements.in
 ```
 
+Then refresh `images/agent-box/bot-tools.lock` from the same hashes.
+CI (`scripts/check-bot-tools-lock.py`) fails if that file is not a hash-locked subset of the playbook lock.
+
 The playbook overwrites any existing files or symlinks with the same names in `~/.local/bin`.
 
 Linux x86_64 only; needs `python3` >= 3.11 with the `venv` module.
@@ -30,9 +33,11 @@ ansible-playbook -i localhost, -c local bot-tools.yaml -e bot_tools_home=/path
 
 Add `~/.local/bin` to `PATH`. Use `bot-python` for the Python libraries.
 
-On agent-box, `HOME` is `/workspace/agent-home` on the PVC, so the install
-persists. Its egress policy blocks GitHub, PyPI and sqlite.org, so run the
-playbook there only after egress to those hosts is allowed.
+The `agent-box` image bakes the same binary pins plus a venv with `httpx[cli]`,
+`tenacity`, `jsonschema`, `pydantic` and `duckdb` (`images/agent-box`). It skips
+`trafilatura`, `feedparser` and `PyMuPDF`. Those tools come from the image
+(`/usr/local/bin`, `/opt/bot-tools/venv`); hashes live in
+`images/agent-box/bot-tools.lock`, a subset of the playbook lock checked in CI.
 
 ## Tools
 

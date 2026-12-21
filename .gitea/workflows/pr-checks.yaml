@@ -70,6 +70,8 @@ jobs:
         run: yamllint .
       - name: Check minimumReleaseAge
         run: python3 scripts/check-renovate-config.py
+      - name: Check agent-box bot-tools lock
+        run: python3 scripts/check-bot-tools-lock.py
       - name: Check runner labels
         run: python3 scripts/check-runner-labels.py
       - name: Script tests

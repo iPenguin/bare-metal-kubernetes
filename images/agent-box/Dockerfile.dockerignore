@@ -1,3 +1,23 @@
+# Context is the repo root; only files the Dockerfile copies are sent.
 *
 !requirements-ci.lock
 !requirements.yml
+!hosts/
+hosts/*
+!hosts/group_vars/
+hosts/group_vars/*
+!hosts/group_vars/all/
+hosts/group_vars/all/*
+!hosts/group_vars/all/versions.yaml
+!roles/
+roles/*
+!roles/bot_tools/
+roles/bot_tools/*
+!roles/bot_tools/files/
+roles/bot_tools/files/*
+!roles/bot_tools/files/extract.py
+!images/
+images/*
+!images/agent-box/
+images/agent-box/*
+!images/agent-box/bot-tools.lock
