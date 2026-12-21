@@ -94,6 +94,33 @@ class Eligibility(unittest.TestCase):
                 self.assertEqual(self.reason(**kw), want)
 
 
+    def test_ollama_unreachable_is_retried(self):
+        down = {"context": "renovate-fixup", "status": "warning", "creator": {"login": "svc_fixup"},
+                "description": "no fix: ollama unreachable: urlopen error Errno 113 No route to host"}
+        self.assertEqual(self.reason(statuses=[down]), "")
+        self.assertEqual(self.reason(statuses=[down, {"context": "pr-checks / pr-checks (pull_request)"}]), "")
+
+    def test_other_fixup_statuses_still_burn_the_attempt(self):
+        def st(state, desc, login="svc_fixup"):
+            return {"context": "renovate-fixup", "status": state, "description": desc,
+                    "creator": {"login": login}}
+        cases = [
+            st("warning", "no fix: model proposed no change"),
+            st("warning", "no fix: no touched file is small text and allowed"),
+            st("warning", "fix-up error: TimeoutError"),
+            st("success", "fix-up PR 124"),
+            st("pending", "fix-up running"),
+            st("failure", "no fix: ollama unreachable: x"),
+            st("warning", "no fix: ollama unreachable: x", login="bmilco"),
+            {"context": "renovate-fixup"},
+        ]
+        for status in cases:
+            with self.subTest(status):
+                self.assertEqual(self.reason(statuses=[status]), "already attempted on this SHA")
+        down = st("warning", "no fix: ollama unreachable: x")
+        self.assertEqual(self.reason(statuses=[down, st("warning", "no fix: model proposed no change")]),
+                         "already attempted on this SHA")
+
     def test_open_fixups_reads_fixup_branches_only(self):
         prs = [
             {"state": "open", "head": {"ref": "renovate-fixup/7-" + "b" * 12}},

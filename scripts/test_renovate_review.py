@@ -701,6 +701,79 @@ class Comment(unittest.TestCase):
         self.assertIn("@" + rr.WJ + "admin", text)
 
 
+class FixupLine(unittest.TestCase):
+    FAILED = dict(RUN, conclusion="failure")
+    MEDIUM = rr.Rating(level=rr.MEDIUM)
+
+    def line(self, statuses=(), run=FAILED, rating=None, commits=None, labels=()):
+        commits = SIGNED if commits is None else commits
+        return rr.fixup_line(rating or self.MEDIUM, list(statuses), commits, list(labels), run)
+
+    def fx(self, state, desc, login="svc_fixup", id=12):
+        return {"id": id, "context": "renovate-fixup", "status": state, "description": desc,
+                "creator": {"login": login}}
+
+    def test_pr_checks_passed(self):
+        self.assertEqual(self.line(run=RUN), "Fix-up: pr-checks passed, no fix-up needed")
+        # A rerun that passed after Ollama was down: nothing to fix now.
+        down = self.fx("warning", "no fix: ollama unreachable: urlopen error Errno 113 No route to host")
+        self.assertEqual(self.line([down], run=RUN), "Fix-up: pr-checks passed, no fix-up needed")
+
+    def test_model_proposed_no_change(self):
+        self.assertEqual(self.line([self.fx("warning", "no fix: model proposed no change")]),
+                         "Fix-up: no changes needed (model proposed no change)")
+
+    def test_fixup_pr_opened(self):
+        self.assertEqual(self.line([self.fx("success", "fix-up PR 124")]), "Fix-up: opened fix-up PR #124")
+        self.assertEqual(self.line([self.fx("warning", "fix-up PR 124 has an unsigned commit dddddddddddd")]),
+                         "Fix-up: opened fix-up PR #124 has an unsigned commit dddddddddddd")
+        # Still shown if pr-checks later passes.
+        self.assertEqual(self.line([self.fx("success", "fix-up PR 124")], run=RUN),
+                         "Fix-up: opened fix-up PR #124")
+
+    def test_ollama_unreachable(self):
+        down = self.fx("warning", "no fix: ollama unreachable: urlopen error Errno 113 No route to host")
+        self.assertEqual(self.line([down]), "Fix-up: not evaluated (ollama unreachable; retried each run)")
+
+    def test_other_and_pending_failures_never_say_no_changes_needed(self):
+        cases = {
+            "Fix-up: no fix opened (no touched file is small text and allowed)":
+                [self.fx("warning", "no fix: no touched file is small text and allowed")],
+            "Fix-up: no fix opened (warning: fix-up error: TimeoutError)":
+                [self.fx("warning", "fix-up error: TimeoutError")],
+            "Fix-up: running": [self.fx("pending", "fix-up running")],
+            "Fix-up: unknown (renovate-fixup status not posted by svc_fixup)":
+                [self.fx("warning", "no fix: model proposed no change", login="bmilco")],
+            "Fix-up: not run yet (pr-checks failed)": [],
+        }
+        for want, statuses in cases.items():
+            with self.subTest(want):
+                got = self.line(statuses)
+                self.assertEqual(got, want)
+                self.assertNotIn("no changes needed", got)
+        self.assertEqual(self.line(run=None), "Fix-up: not run (no pr-checks run on the head SHA)")
+        self.assertEqual(self.line(run=dict(RUN, status="in_progress", conclusion=None)),
+                         "Fix-up: not run (pr-checks still running)")
+        self.assertEqual(self.line(rating=rr.Rating(level=rr.LOW)),
+                         "Fix-up: not attempted (rated low; fix-up only runs on medium/high)")
+        self.assertEqual(self.line(labels=["bot/skip"]), "Fix-up: not attempted (label bot/skip)")
+
+    def test_latest_fixup_status_wins(self):
+        old = self.fx("warning", "no fix: ollama unreachable: x", id=12)
+        new = self.fx("warning", "no fix: model proposed no change", id=14)
+        self.assertEqual(self.line([new, old]), "Fix-up: no changes needed (model proposed no change)")
+
+    def test_render_places_line_under_model_risk(self):
+        r = rating(table("| a | minor | x |"), ["argo-apps/a.yaml"])
+        out = rr.render(SHA, r, ["argo-apps/a.yaml"], GREEN, SIGNED, "1",
+                        fixup="Fix-up: not run yet (pr-checks failed)")
+        lines = out.splitlines()
+        i = next(k for k, x in enumerate(lines) if x.startswith("Model risk:"))
+        self.assertEqual(lines[i + 1], "Fix-up: not run yet (pr-checks failed)")
+        plain = rr.render(SHA, r, ["argo-apps/a.yaml"], GREEN, SIGNED, "1")
+        self.assertNotIn("Fix-up:", plain)
+
+
 class Api(unittest.TestCase):
     def test_https_only(self):
         for url in ("http://git.example", "file:///etc", "git.example"):
@@ -1236,13 +1309,19 @@ rook_version: 1.20.10
     def test_does_not_repost_when_comment_is_unchanged(self):
         r = rating(self.BODY, ["argo-apps/apps/a/values.yaml"], diff=self.DIFF)
         body = rr.render(SHA, r, ["argo-apps/apps/a/values.yaml"], GREEN, SIGNED, "1", [], True, "info\nroutine",
-                         {0: ("Low", "routine")}, True)
+                         {0: ("Low", "routine")}, True, "Fix-up: pr-checks passed, no fix-up needed")
         api = self.api(comments=[{"id": 3, "user": {"login": "svc_approver"}, "body": body}])
         printed = self.run_review(api)
         self.assertFalse(any(c[0] == "POST" and c[1] == "/issues/1/comments" for c in api.calls))
         self.assertFalse(any(c[0] == "PATCH" and str(c[1]).startswith("/issues/comments/") for c in api.calls))
         self.assertTrue(any("already current" in str(c) for c in printed.call_args_list))
         self.assertTrue(self.posted(api))  # approval still happens on a passing low PR
+
+    def test_renovate_comment_carries_fixup_line(self):
+        api = self.api()
+        self.run_review(api, mode="comment")
+        body = self.comments(api)[0][2]["body"]
+        self.assertIn("Fix-up: pr-checks passed, no fix-up needed", body)
 
     def test_old_format_comment_is_edited_in_place(self):
         old = f"{rr.MARKER} sha={SHA} run=old -->\n### Review: LOW\nFloor: low · Judgment: not enabled\n"

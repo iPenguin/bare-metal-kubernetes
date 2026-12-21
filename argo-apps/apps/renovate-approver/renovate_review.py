@@ -1170,9 +1170,60 @@ def checks_summary(statuses: list[dict]) -> str:
     return ", ".join(f"{n} {state}" for state, n in sorted(counts.items())) or "none"
 
 
+FIXUP_CONTEXT = "renovate-fixup"
+FIXUP_LOGIN = "svc_fixup"
+FIXUP_PR_RE = re.compile(r"fix-up PR (\d+)( has an unsigned commit [0-9a-f]+)?")
+
+
+def fixup_line(rating: Rating, statuses: list[dict], commits: list[dict],
+               labels: list[str], run: dict | None) -> str:
+    """What renovate-fixup did on this head SHA, for the sticky comment.
+
+    Never says "no changes needed" unless the model ran and proposed none.
+    """
+    mine = [s for s in statuses if s.get("context") == FIXUP_CONTEXT]
+    latest = max(mine, key=lambda s: int(s.get("id") or 0), default=None)
+    state = desc = ""
+    if latest is not None:
+        state = str(latest.get("status") or "")
+        desc = clean(latest.get("description"), 140)
+        if (latest.get("creator") or {}).get("login") != FIXUP_LOGIN:
+            return f"Fix-up: unknown ({FIXUP_CONTEXT} status not posted by {FIXUP_LOGIN})"
+        m = FIXUP_PR_RE.fullmatch(desc)
+        if m and (state == "success" or (state == "warning" and m.group(2))):
+            return f"Fix-up: opened fix-up PR #{m.group(1)}" + (m.group(2) or "")
+    if run and run.get("status") == "completed" and run.get("conclusion") == "success":
+        return "Fix-up: pr-checks passed, no fix-up needed"
+    if latest is not None:
+        if state == "pending":
+            return "Fix-up: running"
+        if state == "warning" and desc.startswith("no fix: ollama unreachable"):
+            return "Fix-up: not evaluated (ollama unreachable; retried each run)"
+        if state == "warning" and desc == "no fix: model proposed no change":
+            return "Fix-up: no changes needed (model proposed no change)"
+        if state == "warning" and desc.startswith("no fix: "):
+            return f"Fix-up: no fix opened ({desc[len('no fix: '):]})"
+        return f"Fix-up: no fix opened ({state or 'unknown'}: {desc or 'no description'})"
+    if not run:
+        return "Fix-up: not run (no pr-checks run on the head SHA)"
+    if run.get("status") != "completed":
+        return "Fix-up: not run (pr-checks still running)"
+    if run.get("conclusion") != "failure":
+        return f"Fix-up: not run (pr-checks {clean(run.get('conclusion'), 20) or 'unknown'})"
+    if SKIP_LABEL in labels:
+        return f"Fix-up: not attempted (label {SKIP_LABEL})"
+    if rating.level < MEDIUM:
+        return "Fix-up: not attempted (rated low; fix-up only runs on medium/high)"
+    if any((c.get(role) or {}).get("login") != RENOVATE_LOGIN
+           for c in commits for role in ("author", "committer")):
+        return f"Fix-up: not attempted (has a commit not by {RENOVATE_LOGIN})"
+    return "Fix-up: not run yet (pr-checks failed)"
+
+
 def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], commits: list[dict], run_id: str,
            problems: list[str] | None = None, renovate: bool = True, security: str | None = None,
-           model: dict[int, tuple[str, str]] | None = None, model_ok: bool = False) -> str:
+           model: dict[int, tuple[str, str]] | None = None, model_ok: bool = False,
+           fixup: str | None = None) -> str:
     per_dep = dep_ratings(rating, model or {})
     verified = [((c.get("commit") or {}).get("verification") or {}).get("verified") for c in commits]
     signed = "yes" if verified and all(verified) else "no"
@@ -1182,6 +1233,7 @@ def render(sha: str, rating: Rating, files: list[str], statuses: list[dict], com
         f"Signed: {signed} · pr-checks: {checks_summary(statuses)} · "
         f"Approvable: {approvable_line(problems or [], renovate, rating, model_ok)}",
         f"Model risk: {model_overall(per_dep, len(unique_names(rating)))}",
+        *([fixup] if fixup else []),
         "",
         "| Component | Change | Risk | Model | Why |",
         "| --- | --- | --- | --- | --- |",
@@ -1362,8 +1414,9 @@ def review(api: Gitea, pr: dict, repo: str, sha: str | None, mode: str, dry_run:
     model_sha = head_sha if model_status == "ok" else ""
     model_ok = model_allows_approval(dep_ratings(rating, model), len(unique_names(rating)),
                                      model_status, model_sha, head_sha)
+    fixup = fixup_line(rating, statuses, commits, labels, run) if renovate else None
     body = render(head_sha, rating, files, statuses, commits, run_id, problems, renovate, security,
-                  model, model_ok)
+                  model, model_ok, fixup)
     print(f"#{n} {LEVELS[rating.level].upper()} gate: {'pass' if not problems else 'blocked: ' + '; '.join(problems)}")
     if mode == "approve":
         check_approver(api, pr, commits)

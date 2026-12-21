@@ -9,7 +9,8 @@ committed by svc_renovate (so it was never fixed up), the newest pr-checks
 run on the head SHA finished with a failure, and the head SHA has no
 `renovate-fixup` status yet, and no fix-up PR for it is open. One attempt
 per head SHA: a `pending` status is posted before the model call, then
-`success` or `warning`.
+`success` or `warning`. A `warning` from svc_fixup saying `no fix: ollama
+unreachable` does not count as an attempt, so the next run retries it.
 
 The model gets the PR's touched files, its diff and the tail of each failed
 job log, all as untrusted data between per-request nonce markers, and must
@@ -48,6 +49,7 @@ import renovate_review as rr
 import renovate_reviewer as rev
 
 STATUS_CONTEXT = "renovate-fixup"
+FIXUP_LOGIN = "svc_fixup"
 FIX_BRANCH_PREFIX = "renovate-fixup/"
 FIX_BRANCH_RE = re.compile(r"renovate-fixup/(\d+)-[0-9a-f]{12}")
 # Never editable, wherever they sit.
@@ -186,6 +188,15 @@ def open_fixups(prs: list[dict]) -> set[int]:
     return out
 
 
+def ollama_unreachable(status: dict) -> bool:
+    """A fix-up status that only says Ollama was unreachable: not an attempt."""
+    return (
+        status.get("status") == "warning"
+        and str(status.get("description") or "").startswith("no fix: ollama unreachable")
+        and (status.get("creator") or {}).get("login") == FIXUP_LOGIN
+    )
+
+
 def skip_reason(pr: dict, repo: str, commits: list[dict], total_commits: object,
                 statuses: list[dict], run: dict | None, level: int,
                 fixups: set[int] | None = None) -> str:
@@ -212,7 +223,7 @@ def skip_reason(pr: dict, repo: str, commits: list[dict], total_commits: object,
         for role in ("author", "committer"):
             if (c.get(role) or {}).get("login") != rr.RENOVATE_LOGIN:
                 return "has a commit not by svc_renovate"
-    if any(s.get("context") == STATUS_CONTEXT for s in statuses):
+    if any(s.get("context") == STATUS_CONTEXT and not ollama_unreachable(s) for s in statuses):
         return "already attempted on this SHA"
     if int(pr.get("number") or 0) in (fixups or set()):
         return "a fix-up PR is already open"
