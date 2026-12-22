@@ -1,9 +1,10 @@
 ---
 # Connection settings for community.hashi_vault lookups against OpenBao.
 # Use as:
-#   "{{ (lookup('community.hashi_vault.vault_kv2_get', 'apps/<ns>/<name>', **openbao_conn)).secret.<key> }}"
+#   "{{ (lookup('community.hashi_vault.vault_kv2_get', 'ansible/<name>', **openbao_conn)).secret.<key> }}"
 # Each lookup logs in with the `ansible` AppRole (15m token); the role_id and
 # secret_id are written by openbao-cluster-init.yaml into openbao_generated.yaml.
+# The ansible policy can read kv/ansible/* only. secret_id TTL is 90 days.
 openbao_conn:
   url: "https://bao.{{ lan_domain }}"
   engine_mount_point: kv
