@@ -3,4 +3,3 @@
 [[allowlists]]
 description = "detect-secrets baseline stores hashes, not secret values"
 paths = ['''^\.secrets\.baseline$''']
-
