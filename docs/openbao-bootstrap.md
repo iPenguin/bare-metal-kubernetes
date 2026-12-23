@@ -28,10 +28,10 @@ The architecture:
 | J. Smoke tests | **manual** | Verify OIDC + Raft |
 
 All sensitive material ends up encrypted in
-`vaults/group_vars/all/openbao_generated.yaml` (ansible-vault strings,
-safe to commit). The raw capture files (`.openbao-pi-init.json`,
-`.openbao-cluster-init.json`) should be shredded once the vault file is
-verified.
+`vaults/group_vars/all/openbao_generated.yaml` (ansible-vault strings).
+`vaults/*` is gitignored; keep that file on the control node only. The
+raw capture files (`.openbao-pi-init.json`, `.openbao-cluster-init.json`)
+should be shredded once the vault file is verified.
 
 ## A. Mint the internal CA (one-time, already done)
 
@@ -209,7 +209,8 @@ This playbook:
 5. Enables auth methods: **AppRole**, **Kubernetes**, **OIDC** (Keycloak).
 6. Configures OIDC with the `openbao_client_secret` from `apps.yaml`.
 7. Creates policies: `admin`, `eso`, `eso-testing`, `raft-snapshot`, and
-   `ansible` (AppRole for `community.hashi_vault` lookups).
+   `ansible` (AppRole for `community.hashi_vault` lookups of `kv/ansible/*`).
+   The `ansible` AppRole `secret_id` TTL is 90 days (`2160h`).
 8. Creates the ESO Kubernetes role bound to the `external-secrets` SA, and
    `eso-testing` bound to SA `openbao-eso` in `*-testing` namespaces.
 9. Mints the raft-snapshot token and creates both K8s secrets
@@ -218,6 +219,29 @@ This playbook:
 
 All auth method and policy writes are idempotent (PUT semantics). Auth
 `enable` calls are guarded to skip if the path is already in use.
+A re-run overwrites the `ansible` policy and AppRole, including
+`secret_id_ttl`. It does not remint `secret_id` while
+`vault_openbao_ansible_secret_id` is set. Secret IDs issued with
+`secret_id_ttl=0` keep that TTL until rotated.
+
+Rotate the `ansible` `secret_id` before the 90-day TTL (and once after
+this TTL is first applied):
+
+```bash
+rm -f .openbao-cluster-init.json
+ansible-playbook openbao-cluster-init.yaml --tags openbao-cluster-init \
+  -e openbao_rotate_ansible_secret_id=true
+```
+
+That mints a new `secret_id`, rewrites the Ansible AppRole block in
+`openbao_generated.yaml`, and destroys the previous `secret_id`.
+`vaults/group_vars/all/openbao_generated.yaml` is gitignored and stays
+on the control node.
+
+If rotation fails after writing `openbao_generated.yaml` and before
+destroying the old `secret_id`, check
+`bao list auth/approle/role/ansible/secret-id` and revoke any stale
+accessors.
 
 Shred the raw capture after verifying the vault file:
 
@@ -271,4 +295,6 @@ Still SealedSecret (do not remove the sealed-secrets controller yet):
 Not yet done: per-namespace KV policies/roles for in-app service logins.
 The `ansible` AppRole and its connection settings
 (`hosts/group_vars/all/openbao-lookup.yaml`) are ready, but no role uses a
-`community.hashi_vault` lookup yet.
+`community.hashi_vault` lookup yet. Lookups should read `kv/ansible/<name>`
+(for example `kv/ansible/keycloak-clients`). App secrets stay on `kv/apps/*`
+for External Secrets.
