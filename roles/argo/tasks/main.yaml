@@ -7,40 +7,6 @@
     name: argocd
     state: present
 
-- name: Generate argo secret
-  become: false
-  connection: local
-  ansible.builtin.shell: |
-    set -o pipefail
-    kubectl create secret generic argo-oidc-secrets \
-    --dry-run=client \
-    --from-literal=oidc.clientSecret={{ argocd_client_secret }} \
-    -n argocd -o json | \
-    jq '.metadata.labels["app.kubernetes.io/part-of"] = "argocd"' | \
-    kubeseal --controller-namespace=sealed-secrets \
-    --controller-name=sealed-secrets -o yaml
-  args:
-    executable: /bin/bash
-  register: _argo_client_secret
-  no_log: true
-
-- name: Create ArgoCD OIDC Secrets
-  kubernetes.core.k8s:
-    state: present
-    namespace: argocd
-    definition: "{{ _argo_client_secret.stdout | from_yaml }}"
-
-- name: Ensure argocd part-of label on oidc secret
-  kubernetes.core.k8s:
-    state: patched
-    kind: Secret
-    name: argo-oidc-secrets
-    namespace: argocd
-    definition:
-      metadata:
-        labels:
-          app.kubernetes.io/part-of: argocd
-
 - name: Add argo helm repo
   kubernetes.core.helm_repository:
     name: argo

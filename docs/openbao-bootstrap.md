@@ -284,13 +284,15 @@ namespaces. Test apps use `openbao-testing` (role and templated policy
 `eso-testing`): each `*-testing` namespace reads only `kv/apps/<its namespace>/*`.
 New secrets go in `kv/apps/` via ExternalSecret, not Sealed Secrets. Import with `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
 
-Still SealedSecret (do not remove the sealed-secrets controller yet):
+On a fresh cluster, seed these paths after OpenBao init and before Argo CD syncs apps (values are no longer in git):
 
-- `keycloak/keycloak-passwords`
-- `lldap/lldap-secrets`
-- `minio/minio-credentials`
-- `argocd/argo-oidc-secrets` (Ansible `kubeseal` in `roles/argo`)
-- `minio/minio-oidc-credentials` (Ansible `kubeseal` in `roles/minio`)
+- `kv/apps/keycloak/keycloak-passwords`
+- `kv/apps/lldap/lldap-secrets`
+- `kv/apps/minio/minio-credentials`
+- `kv/apps/minio/minio-oidc-credentials`
+- `kv/apps/argocd/argo-oidc-secrets`
+
+Argo CD starts with local admin (`admin.enabled: true`) if `argo-oidc-secrets` is missing. OpenBao admin uses the root token; OIDC login needs Keycloak. Raft snapshots use `openbao-raft-snapshot-minio` from Ansible vault, not `minio-credentials`. Leave the sealed-secrets controller installed until leftover live SealedSecrets are gone.
 
 Not yet done: per-namespace KV policies/roles for in-app service logins.
 The `ansible` AppRole and its connection settings
