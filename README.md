@@ -93,6 +93,7 @@ synced by an ExternalSecret against ClusterSecretStore `openbao`
 (`argo-apps/apps/utils/cluster-secret-store.yaml`); `*-testing` namespaces use
 `openbao-testing` instead. Import a live Secret with
 `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
+Compare a live Secret to OpenBao with `--check`; it prints only match or differ.
 
 Do not add new SealedSecrets. The sealed-secrets controller stays installed
 until leftover live SealedSecrets are confirmed replaced.
