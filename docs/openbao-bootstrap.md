@@ -284,7 +284,17 @@ namespaces. Test apps use `openbao-testing` (role and templated policy
 `eso-testing`): each `*-testing` namespace reads only `kv/apps/<its namespace>/*`.
 New secrets go in `kv/apps/` via ExternalSecret, not Sealed Secrets. Import with `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
 
-On a fresh cluster, seed these paths after OpenBao init and before Argo CD syncs apps (values are no longer in git):
+On a fresh cluster, `scripts/openbao-import-secret.sh` cannot run: those live Secrets do not exist yet. After OpenBao init and before Argo CD syncs apps, either restore a Raft snapshot that already contains the paths, or write each path with `bao kv put` (JSON on stdin, values never printed):
+
+```bash
+kubectl -n openbao exec -i openbao-0 -- sh -c '
+  IFS= read -r BAO_TOKEN
+  export BAO_TOKEN BAO_ADDR=http://127.0.0.1:8200
+  bao kv put -mount=kv apps/<namespace>/<secret-name> -
+'
+```
+
+Paths:
 
 - `kv/apps/keycloak/keycloak-passwords`
 - `kv/apps/lldap/lldap-secrets`
