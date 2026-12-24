@@ -65,7 +65,6 @@ K8S_SCHEMA = (
 # These skips apply to every rendered object, repo-owned and chart output alike.
 SKIP_KINDS: dict[str, str] = {
     "CustomResourceDefinition": "no apiextensions.k8s.io schema in either catalog; chart-owned CRD bodies",
-    "SealedSecret": "catalog schema rejects the `creationTimestamp: null` that kubeseal writes; payload is encrypted",  # pragma: allowlist secret
 }
 
 # Per-resource fixes applied before validation: (app, kind, name) -> reason.
@@ -556,6 +555,19 @@ def check_ingress_class(
             )
 
 
+def check_no_sealed_secret(text: str, label: str) -> None:
+    """SealedSecret is retired; new app secrets use ExternalSecret."""
+    for doc in yaml.safe_load_all(text):
+        if not isinstance(doc, dict) or doc.get("kind") != "SealedSecret":
+            continue
+        name = (doc.get("metadata") or {}).get("name") or "unnamed"
+        ns = (doc.get("metadata") or {}).get("namespace")
+        where = f"{ns}/{name}" if ns else name
+        raise ValidationError(
+            f"{label}: SealedSecret {where} is not allowed; use ExternalSecret"
+        )
+
+
 def check_approver_services(text: str, label: str) -> None:
     """Services in the renovate-approver namespace must stay ClusterIP."""
     for doc in yaml.safe_load_all(text):
@@ -576,6 +588,7 @@ def check(rendered: Rendered, kube_version: str, tmp: Path) -> str:
     check_approver_services(rendered.text, rendered.label)
     check_ingress_class(rendered.text, rendered.label)
     check_ingress_class_policy(rendered.text, rendered.label)
+    check_no_sealed_secret(rendered.text, rendered.label)
     cache = tmp / "kubeconform-cache"
     cache.mkdir(parents=True, exist_ok=True)
     out = run(kubeconform_command(kube_version, rendered.strict, cache), stdin=rendered.text, tmp=tmp)

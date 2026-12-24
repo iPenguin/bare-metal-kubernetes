@@ -90,7 +90,6 @@ REQUIRED_PINS = frozenset({
     "helm/helm",
     "kubernetes/kubernetes",
     "rook-ceph",
-    "bitnami-labs/sealed-secrets",
     "external-secrets",
 })
 

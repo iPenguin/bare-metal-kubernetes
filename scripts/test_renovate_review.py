@@ -42,8 +42,6 @@ kubernetes_version: 1.36.6
 nvidia_k8s_plugin_version: 0.20.2
 # renovate: datasource=helm depName=rook-ceph
 rook_version: 1.20.10
-# renovate: datasource=github-releases depName=bitnami-labs/sealed-secrets
-sealed_secrets_version: 2.22.0
 # renovate: datasource=helm depName=external-secrets
 external_secrets_version: 0.20.4
 # renovate: datasource=github-releases depName=cilium/cilium-cli
@@ -1250,7 +1248,6 @@ rook_version: 1.20.10
                 printed = self.run_review(api, mode=mode)
                 msg = " ".join(str(c) for c in printed.call_args_list)
                 self.assertIn("missing", msg)
-                self.assertIn("bitnami-labs/sealed-secrets", msg)
                 self.assertIn("external-secrets", msg)
                 self.assertFalse(self.posted(api))
                 self.assertTrue(self.comments(api))

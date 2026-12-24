@@ -506,3 +506,33 @@ spec:
         policy = next(d for d in docs if d.get("kind") == "ValidatingAdmissionPolicy")
         self.assertEqual(v.INGRESS_CLASS_EXCEPTIONS, v.policy_exception_list(policy))
         v.check_ingress_class_policy(path.read_text(), "policy")
+
+
+class SealedSecretTests(unittest.TestCase):
+    TEXT = """
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: demo
+  namespace: demo
+spec:
+  encryptedData:
+    token: AgBy8hCi
+"""
+
+    def test_sealed_secret_without_creation_timestamp_fails(self):
+        with self.assertRaises(v.ValidationError) as ctx:
+            v.check_no_sealed_secret(self.TEXT, "demo")
+        self.assertIn("ExternalSecret", str(ctx.exception))
+        self.assertIn("demo/demo", str(ctx.exception))
+
+    def test_check_rejects_sealed_secret(self):
+        rendered = v.Rendered("demo", self.TEXT, True)
+        with tempfile.TemporaryDirectory() as t:
+            with self.assertRaises(v.ValidationError) as ctx:
+                v.check(rendered, "1.36.6", Path(t))
+        self.assertIn("ExternalSecret", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

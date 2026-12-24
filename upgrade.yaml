@@ -47,10 +47,6 @@
       cert_manager:
         variables: [cert_manager_version]
         tags: [certs]
-      sealed_secrets:
-        variables: [sealed_secrets_version]
-        tags: [secrets]
-        skip_tags: [openbao]
       argo:
         variables: [argocd_chart_version]
         tags: [argo]
