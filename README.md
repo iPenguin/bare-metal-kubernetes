@@ -16,7 +16,7 @@ This repo does basic configuration for the following components:
 - **Kubernetes [metrics-server](https://github.com/kubernetes-sigs/metrics-server)** - for basic resource monitoring
 - **[Prometheus](https://prometheus.io/)/[Grafana](https://grafana.com/)** - for advanced resource monitoring and visualization
 - **[LLDAP](https://www.lldap.com/)** - For centralized identity management
-- **[OpenBao](https://openbao.org/)** - For app secrets (External Secrets). Sealed Secrets remains only for a few leftover apps
+- **[OpenBao](https://openbao.org/)** - For app secrets (External Secrets). The sealed-secrets controller stays until leftover SealedSecrets are confirmed gone
 - **[gVisor](https://gvisor.dev/)** - sandboxed RuntimeClass `gvisor` on workers (CRI-O 1.37+), used by the agent box (docs/apps.md)
 
 ## Setup
@@ -83,9 +83,7 @@ with kubeconform, and gitleaks) share one job so they cannot race
 `renovate-config-validator` in the digest-pinned Renovate image. CI installs
 `pip install --require-hashes -r requirements-ci.lock` (regenerate from
 `requirements-ci.txt` with `pip-compile --generate-hashes`). gitleaks, helm, kustomize and kubeconform are downloaded at pinned versions with
-sha256 checks (see `docs/apps.md`, "Argo app validation"). gitleaks' allowlists cover
-the detect-secrets baseline, SealedSecret ciphertext, and the pending kubeadm
-bootstrap token. yamllint uses the repo `.yamllint`, which excludes `argo-apps/`
+sha256 checks (see `docs/apps.md`, "Argo app validation"). gitleaks' allowlists cover the detect-secrets baseline and the pending kubeadm bootstrap token. yamllint uses the repo `.yamllint`, which excludes `argo-apps/`
 and `images/`.
 
 ## Secrets
@@ -95,10 +93,10 @@ synced by an ExternalSecret against ClusterSecretStore `openbao`
 (`argo-apps/apps/utils/cluster-secret-store.yaml`); `*-testing` namespaces use
 `openbao-testing` instead. Import a live Secret with
 `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
+Compare a live Secret to OpenBao with `--check`; it prints only match or differ.
 
-Kubeseal is only for the remaining SealedSecrets: `keycloak-passwords`,
-`lldap-secrets`, `minio-credentials`, `argo-oidc-secrets`, and
-`minio-oidc-credentials`. Do not add new ones.
+Do not add new SealedSecrets. The sealed-secrets controller stays installed
+until leftover live SealedSecrets are confirmed replaced.
 
 ## Docs
 

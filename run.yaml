@@ -266,7 +266,7 @@
       when:
         - inventory_hostname in k8s_controller
 
-- name: Generate MinIO OIDC sealed secret
+- name: Create MinIO namespace
   hosts:
     - controllers
   tags:

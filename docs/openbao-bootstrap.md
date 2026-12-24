@@ -284,13 +284,36 @@ namespaces. Test apps use `openbao-testing` (role and templated policy
 `eso-testing`): each `*-testing` namespace reads only `kv/apps/<its namespace>/*`.
 New secrets go in `kv/apps/` via ExternalSecret, not Sealed Secrets. Import with `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
 
-Still SealedSecret (do not remove the sealed-secrets controller yet):
+On a fresh cluster, `scripts/openbao-import-secret.sh` cannot run: those live Secrets do not exist yet. After OpenBao init and before Argo CD syncs apps, either restore a Raft snapshot that already contains the paths, or write each path with `bao kv put`. Create `secret.json` with mode 0600, type the token and press Enter, then paste the second block. Delete `secret.json` only after the put succeeds; if it fails, remove the file by hand. Do not type secret values into the shell.
 
-- `keycloak/keycloak-passwords`
-- `lldap/lldap-secrets`
-- `minio/minio-credentials`
-- `argocd/argo-oidc-secrets` (Ansible `kubeseal` in `roles/argo`)
-- `minio/minio-oidc-credentials` (Ansible `kubeseal` in `roles/minio`)
+```bash
+printf 'OpenBao token: ' >&2
+read -rs token; printf '\n' >&2
+```
+
+```bash
+set -o pipefail
+if {
+  printf '%s\n' "$token"
+  cat secret.json
+} | kubectl -n openbao exec -i openbao-0 -- sh -c '
+  IFS= read -r BAO_TOKEN || exit 1
+  BAO_TOKEN="$BAO_TOKEN" BAO_ADDR=http://127.0.0.1:8200 bao kv put -mount=kv apps/<namespace>/<secret-name> -
+'; then
+  rm -f secret.json
+fi
+unset token
+```
+
+Paths:
+
+- `kv/apps/keycloak/keycloak-passwords`
+- `kv/apps/lldap/lldap-secrets`
+- `kv/apps/minio/minio-credentials`
+- `kv/apps/minio/minio-oidc-credentials`
+- `kv/apps/argocd/argo-oidc-secrets`
+
+Argo CD starts with local admin (`admin.enabled: true`) if `argo-oidc-secrets` is missing. OpenBao admin uses the root token; OIDC login needs Keycloak. Raft snapshots use `openbao-raft-snapshot-minio` from Ansible vault, not `minio-credentials`. Leave the sealed-secrets controller installed until leftover live SealedSecrets are gone.
 
 Not yet done: per-namespace KV policies/roles for in-app service logins.
 The `ansible` AppRole and its connection settings
