@@ -31,7 +31,8 @@ All sensitive material ends up encrypted in
 `vaults/group_vars/all/openbao_generated.yaml` (ansible-vault strings).
 `vaults/*` is gitignored; keep that file on the control node only. The
 raw capture files (`.openbao-pi-init.json`, `.openbao-cluster-init.json`)
-should be shredded once the vault file is verified.
+should be shredded only after the vault copy matches the capture. For
+`.openbao-cluster-init.json`, run the compare command in section H+I.
 
 ## A. Mint the internal CA (one-time, already done)
 
@@ -231,10 +232,10 @@ A re-run overwrites the `ansible` policy and AppRole, including
 Rotate the `ansible` `secret_id` before the 90-day TTL (and once after
 this TTL is first applied):
 
-Confirm `vault_openbao_cluster_root_token` and
-`vault_openbao_cluster_recovery_keys` are in `openbao_generated.yaml`
-first. `.openbao-cluster-init.json` holds the root token and recovery
-keys and may be the only copy. Shred it only after that check.
+`.openbao-cluster-init.json` holds `root_token` and `recovery_keys_b64`
+and may be the only copy after a rebuild. The play appends to
+`openbao_generated.yaml`, so the vault names alone are not enough.
+Shred the capture only after the compare command below prints `match`.
 
 ```bash
 ansible-playbook openbao-cluster-init.yaml --tags openbao-cluster-init \
@@ -251,9 +252,72 @@ destroying the old `secret_id`, check
 `bao list auth/approle/role/ansible/secret-id` and revoke any stale
 accessors.
 
-Shred the raw capture only after
-`vault_openbao_cluster_root_token` and
-`vault_openbao_cluster_recovery_keys` are in the generated vault file:
+Compare the capture with the vault file. The play stores
+`root_token` as `vault_openbao_cluster_root_token` and
+`recovery_keys_b64` joined by newlines as
+`vault_openbao_cluster_recovery_keys`, both as inline `!vault` values.
+If a name appears more than once, the last occurrence is the one
+Ansible uses. The command prints only `match` or `differ`. Missing
+files, missing vars, or decrypt errors print `differ`. Password comes
+from `ANSIBLE_VAULT_PASSWORD_FILE` or a prompt.
+
+```bash
+python3 - <<'PY'
+import getpass, json, os, sys
+from pathlib import Path
+from ansible.parsing.vault import VaultLib, VaultSecret
+
+def last_vault_block(text, name):
+    lines = text.splitlines()
+    found = None
+    i = 0
+    while i < len(lines):
+        if lines[i].startswith(name + ":"):
+            rest = lines[i].split(":", 1)[1].strip()
+            if rest != "!vault |":
+                found = None
+                i += 1
+                continue
+            block = ["$ANSIBLE_VAULT;1.1;AES256"]
+            i += 1
+            if i < len(lines) and lines[i].strip().startswith("$ANSIBLE_VAULT;"):
+                block = [lines[i].strip()]
+                i += 1
+            while i < len(lines) and (lines[i].startswith(" ") or lines[i].startswith("\t")):
+                block.append(lines[i].strip())
+                i += 1
+            found = "\n".join(block) + "\n"
+            continue
+        i += 1
+    return found
+
+cap_path = Path(".openbao-cluster-init.json")
+vault_path = Path("vaults/group_vars/all/openbao_generated.yaml")
+try:
+    cap = json.loads(cap_path.read_text())
+    vault_text = vault_path.read_text()
+    pw_file = os.environ.get("ANSIBLE_VAULT_PASSWORD_FILE")
+    password = Path(pw_file).read_text().splitlines()[0] if pw_file else getpass.getpass("Vault password: ")
+    lib = VaultLib([("default", VaultSecret(password.encode()))])
+    root_blob = last_vault_block(vault_text, "vault_openbao_cluster_root_token")
+    keys_blob = last_vault_block(vault_text, "vault_openbao_cluster_recovery_keys")
+    if not root_blob or not keys_blob:
+        raise ValueError("missing")
+    root = lib.decrypt(root_blob).decode()
+    keys = lib.decrypt(keys_blob).decode()
+    expect_keys = "\n".join(cap["recovery_keys_b64"])
+    if root == cap["root_token"] and keys == expect_keys:
+        print("match")
+    else:
+        print("differ")
+        sys.exit(1)
+except Exception:
+    print("differ")
+    sys.exit(1)
+PY
+```
+
+Shred only after that prints `match`:
 
 ```bash
 shred -u .openbao-cluster-init.json
@@ -270,6 +334,9 @@ shred -u .openbao-cluster-init.json
    # HA Enabled: true, Sealed: false, Recovery Seal Type: transit
    printf 'OpenBao token: ' >&2
    read -rs token; printf '\n' >&2
+   ```
+
+   ```bash
    printf '%s\n' "$token" | kubectl -n openbao exec -i openbao-0 -- sh -c '
      IFS= read -r BAO_TOKEN || exit 1
      BAO_TOKEN="$BAO_TOKEN" BAO_ADDR=http://127.0.0.1:8200 bao operator raft list-peers
