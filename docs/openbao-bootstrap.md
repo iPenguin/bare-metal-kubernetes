@@ -191,11 +191,13 @@ ssh ansible@bao1.clt.milco.casa \
 ansible-playbook run.yaml --tags openbao
 ```
 
-Helm installs the chart. The StatefulSet update strategy is `OnDelete`,
-so an image bump updates the template without restarting pods until each
-pod is deleted. Pods come up sealed until cluster init runs, then
-auto-unseal with Transit on the Pi. The Transit auto-unseal token is
-already wired in from the helm values.
+Helm installs the chart. Server pods use the chart default required
+pod anti-affinity on `kubernetes.io/hostname`, so each of the 3 replicas
+needs its own schedulable worker. The StatefulSet update strategy is
+`OnDelete`, so a values or image change updates the template without
+restarting pods until each pod is deleted. Pods come up sealed until
+cluster init runs, then auto-unseal with Transit on the Pi. The Transit
+auto-unseal token is already wired in from the helm values.
 
 ## H+I. Initialize cluster-OpenBao and configure auth methods
 
@@ -308,9 +310,9 @@ shred -u .openbao-cluster-init.json
    kubectl -n openbao logs -f job/test-snap
    # should upload to minio-local.clt.milco.casa/openbao-snapshots/openbao-raft-snapshots/
    ```
-   After a chart or image bump, restart OpenBao pods one at a time so
-   the new version takes effect: standbys first (`openbao-active=false`),
-   active last (`openbao-active=true`). Wait until each pod is Ready and
+   After a chart, values, or image bump, restart OpenBao pods one at a
+   time so the new template takes effect: standbys first
+   (`openbao-active=false`), active last (`openbao-active=true`). Wait until each pod is Ready and
    unsealed (`openbao-sealed=false`). Confirm raft membership with
    `bao operator raft list-peers`, passing the token on stdin as above.
    Transit on the Pi unseals them.
