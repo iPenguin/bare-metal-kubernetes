@@ -278,7 +278,9 @@ configs, recipes, and prompts do not belong in this repo.
   when one is out.
   - `gitea-actions` (`actions-values.yaml`): global token, labels `ubuntu-*`,
     4 slots. It runs PR jobs, so jobs get no Docker socket (`docker_host: "-"`)
-    and can't use `docker build` or `docker run`.
+    and can't use `docker build` or `docker run`. The token is OpenBao
+    `kv/apps/gitea/gitea-runner-token`, key `token` (ExternalSecret
+    `gitea-runner-token`).
   - `gitea-actions-build` (`actions-build-values.yaml` on top of it): label
     `docker-build`, 1 slot, jobs get the socket. Only `ai-base` and `agent-box` use it, never
     on `pull_request`; `scripts/check-runner-labels.py` fails pr-checks

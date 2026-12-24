@@ -1,4 +1,42 @@
 ---
+- name: Require OIDC client secrets from OpenBao
+  tags:
+    - harbor-oidc
+  block:
+    - name: Check OIDC client secrets are non-empty
+      ansible.builtin.set_fact:
+        _oidc_client_secrets_ok: >-
+          {{
+            (argocd_client_secret is string and argocd_client_secret | length > 0)
+            and (harbor_client_secret is string and harbor_client_secret | length > 0)
+            and (minio_client_secret is string and minio_client_secret | length > 0)
+            and (filebrowser_client_secret is string and filebrowser_client_secret | length > 0)
+          }}
+      no_log: true
+
+  rescue:
+    - name: Fail if OIDC client secrets could not be read from OpenBao
+      ansible.builtin.fail:
+        msg: >-
+          Failed to read an OIDC client secret from OpenBao. Check that
+          OpenBao is unsealed, the ansible AppRole can read the paths in
+          hosts/group_vars/all/apps.yaml, and each key is present and
+          non-empty.
+
+- name: Fail if an OIDC client secret is empty
+  ansible.builtin.fail:
+    msg: >-
+      An OIDC client secret is missing or empty. roles/keycloak reads
+      argocd_client_secret from kv/apps/argocd/argo-oidc-secrets
+      (oidc.clientSecret), minio_client_secret from
+      kv/apps/minio/minio-oidc-credentials (clientSecret),
+      filebrowser_client_secret from kv/apps/ai/filebrowser-secrets
+      (client-secret), and harbor_client_secret from
+      kv/ansible/keycloak-clients (harbor-client-secret).
+  when: not (_oidc_client_secrets_ok | bool)
+  tags:
+    - harbor-oidc
+
 - name: Get Keycloak passwords
   kubernetes.core.k8s_info:
     api_version: v1
@@ -346,15 +384,6 @@
       - profile
       - email
       - groups
-
-- name: Require FileBrowser client secret to be set
-  ansible.builtin.fail:
-    msg: >-
-      filebrowser_client_secret is not set in hosts/group_vars/all/apps.yaml.
-      Generate one (openssl rand -hex 32), then run:
-        ansible-vault encrypt_string --name filebrowser_client_secret '<secret>'
-      and replace the placeholder value.
-  when: filebrowser_client_secret in ['REPLACE_ME_WITH_ansible-vault_encrypt_string', 'REPLACE_ME', '']
 
 - name: Create FileBrowser OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:

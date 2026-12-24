@@ -215,9 +215,13 @@ This playbook:
 4. Encrypts and appends `vault_openbao_cluster_recovery_keys` and
    `vault_openbao_cluster_root_token` to `openbao_generated.yaml`.
 5. Enables auth methods: **AppRole**, **Kubernetes**, **OIDC** (Keycloak).
-6. Configures OIDC with the `openbao_client_secret` from `apps.yaml`.
+6. Configures OIDC with the `openbao_client_secret` from `apps.yaml`
+   (still Ansible Vault; cluster init runs before the ansible AppRole exists).
 7. Creates policies: `admin`, `eso`, `eso-testing`, `raft-snapshot`, and
-   `ansible` (AppRole for `community.hashi_vault` lookups of `kv/ansible/*`).
+   `ansible` (AppRole for `community.hashi_vault` lookups of `kv/ansible/*`
+   and the reused OIDC paths `kv/apps/argocd/argo-oidc-secrets`,
+   `kv/apps/minio/minio-oidc-credentials`, and
+   `kv/apps/ai/filebrowser-secrets`).
    The `ansible` AppRole `secret_id` TTL is 90 days (`2160h`).
 8. Creates the ESO Kubernetes role bound to the `external-secrets` SA,
    `eso-testing` bound to SA `openbao-eso` in `*-testing` namespaces, and
@@ -361,12 +365,18 @@ Paths:
 - `kv/apps/minio/minio-credentials`
 - `kv/apps/minio/minio-oidc-credentials`
 - `kv/apps/argocd/argo-oidc-secrets`
+- `kv/apps/ai/filebrowser-secrets`
+- `kv/apps/gitea/gitea-runner-token`
+- `kv/ansible/keycloak-clients` (key `harbor-client-secret`)
+
+`roles/keycloak` reads `argocd_client_secret`, `minio_client_secret`, and
+`filebrowser_client_secret` from the existing app paths above, and
+`harbor_client_secret` from `kv/ansible/keycloak-clients`.
+`openbao_client_secret` stays in `hosts/group_vars/all/apps.yaml`:
+`openbao-cluster-init.yaml` configures OIDC before the ansible AppRole exists.
 
 Argo CD starts with local admin (`admin.enabled: true`) if `argo-oidc-secrets` is missing. OpenBao admin uses the root token; OIDC login needs Keycloak. Raft snapshots authenticate with the `openbao-raft-snapshot` ServiceAccount and upload with `openbao-raft-snapshot-minio` from Ansible vault, not `minio-credentials`.
 
 Not yet done: per-namespace KV policies/roles for in-app service logins.
-The `ansible` AppRole and its connection settings
-(`hosts/group_vars/all/openbao-lookup.yaml`) are ready, but no role uses a
-`community.hashi_vault` lookup yet. Lookups should read `kv/ansible/<name>`
-(for example `kv/ansible/keycloak-clients`). App secrets stay on `kv/apps/*`
-for External Secrets.
+App secrets stay on `kv/apps/*` for External Secrets. Ansible lookups use
+`hosts/group_vars/all/openbao-lookup.yaml`.

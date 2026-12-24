@@ -10,7 +10,7 @@ image:
 deployment:
   env:
     # Pre-shared runner registration token, consumed by the gitea-actions
-    # runner. Created out-of-band by the `gitea` ansible role.
+    # runner. ExternalSecret gitea-runner-token from OpenBao.
     - name: GITEA_RUNNER_REGISTRATION_TOKEN
       valueFrom:
         secretKeyRef:
