@@ -190,8 +190,11 @@ ssh ansible@bao1.clt.milco.casa \
 ansible-playbook run.yaml --tags openbao
 ```
 
-Helm installs the chart. Pods come up sealed until cluster init runs.
-The Transit auto-unseal token is already wired in from the helm values.
+Helm installs the chart. The StatefulSet update strategy is `OnDelete`,
+so an image bump updates the template without restarting pods until each
+pod is deleted. Pods come up sealed until cluster init runs, then
+auto-unseal with Transit on the Pi. The Transit auto-unseal token is
+already wired in from the helm values.
 
 ## H+I. Initialize cluster-OpenBao and configure auth methods
 
@@ -211,10 +214,11 @@ This playbook:
 7. Creates policies: `admin`, `eso`, `eso-testing`, `raft-snapshot`, and
    `ansible` (AppRole for `community.hashi_vault` lookups of `kv/ansible/*`).
    The `ansible` AppRole `secret_id` TTL is 90 days (`2160h`).
-8. Creates the ESO Kubernetes role bound to the `external-secrets` SA, and
-   `eso-testing` bound to SA `openbao-eso` in `*-testing` namespaces.
-9. Mints the raft-snapshot token and creates both K8s secrets
-   (`openbao-raft-snapshot-token`, `openbao-raft-snapshot-minio`).
+8. Creates the ESO Kubernetes role bound to the `external-secrets` SA,
+   `eso-testing` bound to SA `openbao-eso` in `*-testing` namespaces, and
+   `raft-snapshot` bound to SA `openbao-raft-snapshot` in the `openbao`
+   namespace (`token_ttl=15m`, `token_max_ttl=15m`, policy `raft-snapshot`).
+9. Creates the K8s Secret `openbao-raft-snapshot-minio` for snapshot uploads.
 10. Enables KV v2 at path `kv/`.
 
 All auth method and policy writes are idempotent (PUT semantics). Auth
@@ -265,12 +269,19 @@ shred -u .openbao-cluster-init.json
 3. Reboot the Pi — cluster pods stay unsealed (token cached), Pi
    re-unseals itself within ~30s.
 
-4. Manually trigger a snapshot to confirm MinIO upload works:
+4. Manually trigger a snapshot to confirm MinIO upload works. The job
+   logs in with Kubernetes auth on each run; there is no stored OpenBao
+   snapshot token.
    ```bash
    kubectl -n openbao create job --from=cronjob/openbao-raft-snapshot test-snap
    kubectl -n openbao logs -f job/test-snap
    # should upload to minio-local.clt.milco.casa/openbao-snapshots/openbao-raft-snapshots/
    ```
+   After a chart or image bump, restart OpenBao pods one at a time so
+   the new version takes effect: standbys first (`openbao-active=false`),
+   active last (`openbao-active=true`). Wait until each pod is Ready,
+   unsealed (`openbao-sealed=false`), and listed by
+   `bao operator raft list-peers`. Transit on the Pi unseals them.
 
 5. `kubectl get pods -n external-secrets` — ESO controllers Running.
    `kubectl get clustersecretstore openbao` should be Valid. App
@@ -313,7 +324,7 @@ Paths:
 - `kv/apps/minio/minio-oidc-credentials`
 - `kv/apps/argocd/argo-oidc-secrets`
 
-Argo CD starts with local admin (`admin.enabled: true`) if `argo-oidc-secrets` is missing. OpenBao admin uses the root token; OIDC login needs Keycloak. Raft snapshots use `openbao-raft-snapshot-minio` from Ansible vault, not `minio-credentials`. Leave the sealed-secrets controller installed until leftover live SealedSecrets are gone.
+Argo CD starts with local admin (`admin.enabled: true`) if `argo-oidc-secrets` is missing. OpenBao admin uses the root token; OIDC login needs Keycloak. Raft snapshots authenticate with the `openbao-raft-snapshot` ServiceAccount and upload with `openbao-raft-snapshot-minio` from Ansible vault, not `minio-credentials`. Leave the sealed-secrets controller installed until leftover live SealedSecrets are gone.
 
 Not yet done: per-namespace KV policies/roles for in-app service logins.
 The `ansible` AppRole and its connection settings

@@ -61,6 +61,11 @@
     state: present
     template: openbao-ingress.yaml.j2
 
+- name: Create raft snapshot serviceaccount
+  kubernetes.core.k8s:
+    state: present
+    template: raft-snapshot-sa.yaml.j2
+
 - name: Deploy raft snapshot cronjob
   kubernetes.core.k8s:
     state: present

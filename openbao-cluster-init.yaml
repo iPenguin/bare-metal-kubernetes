@@ -2,7 +2,7 @@
 
 # Run-once playbook for sections H and I of docs/openbao-bootstrap.md:
 # initialize cluster-OpenBao, wait for Transit auto-unseal, then enable
-# all auth methods (AppRole, Kubernetes, OIDC) and create policies/tokens.
+# all auth methods (AppRole, Kubernetes, OIDC) and create policies and roles.
 #
 # Prerequisites (must complete before running):
 # - Section C-F complete: Pi-OpenBao running, unsealed, transit key + policy present
@@ -477,6 +477,8 @@
         namespace: "{{ _ns }}"
         pod: "{{ _pod }}"
         command: "/bin/sh -c {{ _script | quote }}"
+      register: _raft_snapshot_policy
+      failed_when: _raft_snapshot_policy.rc != 0
       no_log: true
 
     # ---- Kubernetes roles ----
@@ -509,6 +511,24 @@
         namespace: "{{ _ns }}"
         pod: "{{ _pod }}"
         command: "/bin/sh -c {{ _script | quote }}"
+      no_log: true
+
+    - name: Write raft-snapshot Kubernetes role
+      vars:
+        _script: >-
+          {{ _bao }}
+          bao write auth/kubernetes/role/raft-snapshot
+          bound_service_account_names=openbao-raft-snapshot
+          bound_service_account_namespaces={{ _ns }}
+          token_policies=raft-snapshot
+          token_ttl=15m
+          token_max_ttl=15m
+      kubernetes.core.k8s_exec:
+        namespace: "{{ _ns }}"
+        pod: "{{ _pod }}"
+        command: "/bin/sh -c {{ _script | quote }}"
+      register: _raft_snapshot_role
+      failed_when: _raft_snapshot_role.rc != 0
       no_log: true
 
     # ---- Ansible access (AppRole used by community.hashi_vault lookups) ----
@@ -747,47 +767,7 @@
       changed_when: true
       no_log: true
 
-    # ---- Raft snapshot token and K8s secrets ----
-
-    - name: Check if raft-snapshot-token secret exists
-      kubernetes.core.k8s_info:
-        kind: Secret
-        namespace: "{{ _ns }}"
-        name: openbao-raft-snapshot-token
-      register: _snap_token_secret
-
-    - name: Mint raft-snapshot token
-      vars:
-        _script: >-
-          {{ _bao }}
-          bao token create
-          -policy=raft-snapshot
-          -orphan
-          -period=720h
-          -display-name=raft-snapshot
-          -format=json
-      kubernetes.core.k8s_exec:
-        namespace: "{{ _ns }}"
-        pod: "{{ _pod }}"
-        command: "/bin/sh -c {{ _script | quote }}"
-      register: _snap_token_raw
-      when: _snap_token_secret.resources | length == 0
-      no_log: true
-
-    - name: Create openbao-raft-snapshot-token K8s secret
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: openbao-raft-snapshot-token
-            namespace: "{{ _ns }}"
-          type: Opaque
-          stringData:
-            token: "{{ (_snap_token_raw.stdout | from_json).auth.client_token }}"
-      when: _snap_token_secret.resources | length == 0
-      no_log: true
+    # ---- Raft snapshot MinIO credentials ----
 
     - name: Create openbao-raft-snapshot-minio K8s secret
       kubernetes.core.k8s:
@@ -813,7 +793,8 @@
           - "Auth methods enabled: approle / kubernetes / oidc"
           - "Policies: admin / eso / eso-testing / raft-snapshot / ansible"
           - "KV v2 secrets engine: kv/"
-          - "K8s secrets: openbao-raft-snapshot-token, openbao-raft-snapshot-minio"
+          - "Kubernetes auth role: raft-snapshot"
+          - "K8s secrets: openbao-raft-snapshot-minio"
           - ""
           - "Encrypted secrets written to: {{ _generated_vault_file }}"
           - "Raw capture in: {{ _capture_file }} (shred after verifying vault file)"
