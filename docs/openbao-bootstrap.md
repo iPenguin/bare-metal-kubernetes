@@ -374,6 +374,9 @@ Paths:
 `harbor_client_secret` from `kv/ansible/keycloak-clients`.
 `openbao_client_secret` stays in `hosts/group_vars/all/apps.yaml`:
 `openbao-cluster-init.yaml` configures OIDC before the ansible AppRole exists.
+The old encrypted values stay in git history. Moving them does not rotate them.
+Issue #91 tracks rotation for Argo, MinIO OIDC, filebrowser, and the Gitea
+runner token. It does not name the Harbor or OpenBao OIDC client secrets.
 
 Argo CD starts with local admin (`admin.enabled: true`) if `argo-oidc-secrets` is missing. OpenBao admin uses the root token; OIDC login needs Keycloak. Raft snapshots authenticate with the `openbao-raft-snapshot` ServiceAccount and upload with `openbao-raft-snapshot-minio` from Ansible vault, not `minio-credentials`.
 

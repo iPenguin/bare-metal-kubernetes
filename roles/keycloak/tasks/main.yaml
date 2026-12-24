@@ -44,6 +44,7 @@
     name: keycloak-passwords
     namespace: keycloak
   register: keycloak_secrets
+  no_log: true
   tags:
     - harbor-oidc
 
@@ -51,6 +52,7 @@
   ansible.builtin.set_fact:
     keycloak_admin_password: "{{ keycloak_secrets.resources[0].data['adminPassword'] | b64decode }}"
     svc_ldap_password: "{{ keycloak_secrets.resources[0].data['BIND_PASSWORD'] | b64decode }}"
+  no_log: true
   tags:
     - harbor-oidc
 
@@ -69,6 +71,7 @@
     state: present
     enabled: true
   register: realm_result
+  no_log: true
 
 - name: Create LDAP user federation for LLDAP in Keycloak
   delegate_to: localhost
@@ -168,6 +171,7 @@
           drop.non.existing.groups.during.sync: "false"
           preserve.group.inheritance: "true"
           alwaysReadValueFromLDAP: "true"
+  no_log: true
 
 - name: Create openid client scope
   middleware_automation.keycloak.keycloak_client_scope:
@@ -196,6 +200,7 @@
           id.token.claim: true
           access.token.claim: true
           userinfo.token.claim: true
+  no_log: true
 
 - name: Create username client scope
   middleware_automation.keycloak.keycloak_client_scope:
@@ -224,6 +229,7 @@
           id.token.claim: true
           access.token.claim: true
           userinfo.token.claim: true
+  no_log: true
 
 - name: Create groups client scope
   middleware_automation.keycloak.keycloak_client_scope:
@@ -251,6 +257,7 @@
           id.token.claim: true
           access.token.claim: true
           userinfo.token.claim: true
+  no_log: true
 
 - name: Create ArgoCD OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:
@@ -275,6 +282,7 @@
       - profile
       - email
       - groups
+  no_log: true
 
 - name: Create Harbor OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:
@@ -302,6 +310,7 @@
       - profile
       - email
       - groups
+  no_log: true
   tags:
     - harbor-oidc
 
@@ -318,6 +327,7 @@
   loop:
     - app-minio-admins
     - app-minio-users
+  no_log: true
 
 - name: Create MinIO OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:
@@ -356,6 +366,7 @@
           id.token.claim: "true"
           userinfo.token.claim: "false"
           usermodel.realmRoleMapping.rolePrefix: ""
+  no_log: true
 
 - name: Create OpenBao OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:
@@ -384,6 +395,7 @@
       - profile
       - email
       - groups
+  no_log: true
 
 - name: Create FileBrowser OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:
@@ -411,6 +423,7 @@
       - profile
       - email
       - groups
+  no_log: true
 
 - name: Get Keycloak admin token
   ansible.builtin.uri:
@@ -436,6 +449,7 @@
       Authorization: "Bearer {{ _keycloak_token.json.access_token }}"
     return_content: true
   register: _minio_client_lookup
+  no_log: true
 
 - name: Force-set minio client secret
   ansible.builtin.uri:
@@ -458,6 +472,7 @@
       Authorization: "Bearer {{ _keycloak_token.json.access_token }}"
     return_content: true
   register: _harbor_client_lookup
+  no_log: true
   tags:
     - harbor-oidc
 
@@ -504,6 +519,7 @@
       Authorization: "Bearer {{ _keycloak_token.json.access_token }}"
     return_content: true
   register: _openbao_client_lookup
+  no_log: true
 
 - name: Force-set openbao client secret
   ansible.builtin.uri:
@@ -526,6 +542,7 @@
       Authorization: "Bearer {{ _keycloak_token.json.access_token }}"
     return_content: true
   register: _argocd_client_lookup
+  no_log: true
 
 - name: Force-set argocd client secret
   ansible.builtin.uri:
@@ -548,6 +565,7 @@
       Authorization: "Bearer {{ _keycloak_token.json.access_token }}"
     return_content: true
   register: _filebrowser_client_lookup
+  no_log: true
 
 - name: Force-set filebrowser client secret
   ansible.builtin.uri:
@@ -599,6 +617,6 @@
       oidc_auto_onboard: true
       oidc_verify_cert: true
     status_code: [200]
-  no_log: false
+  no_log: true
   tags:
     - harbor-oidc
