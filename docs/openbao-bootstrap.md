@@ -269,7 +269,7 @@ ansible localhost -i localhost, \
   -a "msg={{ (root_token == vault_openbao_cluster_root_token and recovery_keys_b64 == vault_openbao_cluster_recovery_keys.split('\n')) | ternary('match', 'differ') }}"
 ```
 
-Shred only when the output contains exactly `"msg": "match"`:
+If the command errors, do not paste the output anywhere; some Ansible versions print the broken line. Shred only when the output contains exactly `"msg": "match"`:
 
 ```bash
 shred -u .openbao-cluster-init.json
