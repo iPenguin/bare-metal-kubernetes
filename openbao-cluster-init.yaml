@@ -16,8 +16,9 @@
 #
 # Usage (re-run auth config only, cluster already initialized):
 #   Run the capture compare command in docs/openbao-bootstrap.md
-#   section H+I. Shred .openbao-cluster-init.json only after it prints
-#   match. The capture holds the root token and recovery keys and may
+#   section H+I. Shred .openbao-cluster-init.json only when that
+#   output contains exactly "msg": "match". The capture holds the
+#   root token and recovery keys and may
 #   be the only copy.
 #   Init tasks are skipped (cluster already initialized); auth config is idempotent.
 #   Policy and AppRole writes overwrite in place. The ansible secret_id is
@@ -63,7 +64,8 @@
           {{ _capture_file }} already exists. It holds the root token and
           recovery keys and may be the only copy. Run the capture compare
           command in docs/openbao-bootstrap.md section H+I and shred the
-          capture only after it prints match. Then re-run to reconcile
+          capture only when that output contains exactly "msg": "match".
+          Then re-run to reconcile
           auth methods only. The cluster init tasks will be skipped
           automatically (cluster is already initialized).
       when: _capture_stat.stat.exists

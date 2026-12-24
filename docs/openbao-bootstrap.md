@@ -235,7 +235,7 @@ this TTL is first applied):
 `.openbao-cluster-init.json` holds `root_token` and `recovery_keys_b64`
 and may be the only copy after a rebuild. The play appends to
 `openbao_generated.yaml`, so the vault names alone are not enough.
-Shred the capture only after the compare command below prints `match`.
+Shred the capture only when the compare command below shows `"msg": "match"`.
 
 ```bash
 ansible-playbook openbao-cluster-init.yaml --tags openbao-cluster-init \
@@ -255,69 +255,21 @@ accessors.
 Compare the capture with the vault file. The play stores
 `root_token` as `vault_openbao_cluster_root_token` and
 `recovery_keys_b64` joined by newlines as
-`vault_openbao_cluster_recovery_keys`, both as inline `!vault` values.
-If a name appears more than once, the last occurrence is the one
-Ansible uses. The command prints only `match` or `differ`. Missing
-files, missing vars, or decrypt errors print `differ`. Password comes
-from `ANSIBLE_VAULT_PASSWORD_FILE` or a prompt.
+`vault_openbao_cluster_recovery_keys`. If a name appears more than
+once, Ansible uses the last value. The command uses the configured
+Ansible vault password. Recovery keys are compared as split lists so
+the newline does not have to survive shell quoting.
 
 ```bash
-python3 - <<'PY'
-import getpass, json, os, sys
-from pathlib import Path
-from ansible.parsing.vault import VaultLib, VaultSecret
-
-def last_vault_block(text, name):
-    lines = text.splitlines()
-    found = None
-    i = 0
-    while i < len(lines):
-        if lines[i].startswith(name + ":"):
-            rest = lines[i].split(":", 1)[1].strip()
-            if rest != "!vault |":
-                found = None
-                i += 1
-                continue
-            block = ["$ANSIBLE_VAULT;1.1;AES256"]
-            i += 1
-            if i < len(lines) and lines[i].strip().startswith("$ANSIBLE_VAULT;"):
-                block = [lines[i].strip()]
-                i += 1
-            while i < len(lines) and (lines[i].startswith(" ") or lines[i].startswith("\t")):
-                block.append(lines[i].strip())
-                i += 1
-            found = "\n".join(block) + "\n"
-            continue
-        i += 1
-    return found
-
-cap_path = Path(".openbao-cluster-init.json")
-vault_path = Path("vaults/group_vars/all/openbao_generated.yaml")
-try:
-    cap = json.loads(cap_path.read_text())
-    vault_text = vault_path.read_text()
-    pw_file = os.environ.get("ANSIBLE_VAULT_PASSWORD_FILE")
-    password = Path(pw_file).read_text().splitlines()[0] if pw_file else getpass.getpass("Vault password: ")
-    lib = VaultLib([("default", VaultSecret(password.encode()))])
-    root_blob = last_vault_block(vault_text, "vault_openbao_cluster_root_token")
-    keys_blob = last_vault_block(vault_text, "vault_openbao_cluster_recovery_keys")
-    if not root_blob or not keys_blob:
-        raise ValueError("missing")
-    root = lib.decrypt(root_blob).decode()
-    keys = lib.decrypt(keys_blob).decode()
-    expect_keys = "\n".join(cap["recovery_keys_b64"])
-    if root == cap["root_token"] and keys == expect_keys:
-        print("match")
-    else:
-        print("differ")
-        sys.exit(1)
-except Exception:
-    print("differ")
-    sys.exit(1)
-PY
+ANSIBLE_CALLBACK_RESULT_FORMAT=json \
+ansible localhost -i localhost, \
+  -e @vaults/group_vars/all/openbao_generated.yaml \
+  -e @.openbao-cluster-init.json \
+  -m ansible.builtin.debug \
+  -a "msg={{ (root_token == vault_openbao_cluster_root_token and recovery_keys_b64 == vault_openbao_cluster_recovery_keys.split('\n')) | ternary('match', 'differ') }}"
 ```
 
-Shred only after that prints `match`:
+Shred only when the output contains exactly `"msg": "match"`:
 
 ```bash
 shred -u .openbao-cluster-init.json
