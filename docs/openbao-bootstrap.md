@@ -231,8 +231,12 @@ A re-run overwrites the `ansible` policy and AppRole, including
 Rotate the `ansible` `secret_id` before the 90-day TTL (and once after
 this TTL is first applied):
 
+Confirm `vault_openbao_cluster_root_token` and
+`vault_openbao_cluster_recovery_keys` are in `openbao_generated.yaml`
+first. `.openbao-cluster-init.json` holds the root token and recovery
+keys and may be the only copy. Shred it only after that check.
+
 ```bash
-rm -f .openbao-cluster-init.json
 ansible-playbook openbao-cluster-init.yaml --tags openbao-cluster-init \
   -e openbao_rotate_ansible_secret_id=true
 ```
@@ -247,7 +251,9 @@ destroying the old `secret_id`, check
 `bao list auth/approle/role/ansible/secret-id` and revoke any stale
 accessors.
 
-Shred the raw capture after verifying the vault file:
+Shred the raw capture only after
+`vault_openbao_cluster_root_token` and
+`vault_openbao_cluster_recovery_keys` are in the generated vault file:
 
 ```bash
 shred -u .openbao-cluster-init.json
@@ -262,7 +268,13 @@ shred -u .openbao-cluster-init.json
    ```bash
    kubectl -n openbao exec openbao-0 -- bao status
    # HA Enabled: true, Sealed: false, Recovery Seal Type: transit
-   kubectl -n openbao exec openbao-0 -- bao operator raft list-peers
+   printf 'OpenBao token: ' >&2
+   read -rs token; printf '\n' >&2
+   printf '%s\n' "$token" | kubectl -n openbao exec -i openbao-0 -- sh -c '
+     IFS= read -r BAO_TOKEN || exit 1
+     BAO_TOKEN="$BAO_TOKEN" BAO_ADDR=http://127.0.0.1:8200 bao operator raft list-peers
+   '
+   unset token
    # three voters
    ```
 
@@ -279,9 +291,10 @@ shred -u .openbao-cluster-init.json
    ```
    After a chart or image bump, restart OpenBao pods one at a time so
    the new version takes effect: standbys first (`openbao-active=false`),
-   active last (`openbao-active=true`). Wait until each pod is Ready,
-   unsealed (`openbao-sealed=false`), and listed by
-   `bao operator raft list-peers`. Transit on the Pi unseals them.
+   active last (`openbao-active=true`). Wait until each pod is Ready and
+   unsealed (`openbao-sealed=false`). Confirm raft membership with
+   `bao operator raft list-peers`, passing the token on stdin as above.
+   Transit on the Pi unseals them.
 
 5. `kubectl get pods -n external-secrets` — ESO controllers Running.
    `kubectl get clustersecretstore openbao` should be Valid. App
@@ -293,7 +306,7 @@ ClusterSecretStore `openbao` lives in `argo-apps/apps/utils/cluster-secret-store
 The `eso` policy can read `kv/apps/*`; the store is closed to `*-testing`
 namespaces. Test apps use `openbao-testing` (role and templated policy
 `eso-testing`): each `*-testing` namespace reads only `kv/apps/<its namespace>/*`.
-New secrets go in `kv/apps/` via ExternalSecret, not Sealed Secrets. Import with `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
+New secrets go in `kv/apps/` via ExternalSecret. Import with `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
 
 On a fresh cluster, `scripts/openbao-import-secret.sh` cannot run: those live Secrets do not exist yet. After OpenBao init and before Argo CD syncs apps, either restore a Raft snapshot that already contains the paths, or write each path with `bao kv put`. Create `secret.json` with mode 0600, type the token and press Enter, then paste the second block. Delete `secret.json` only after the put succeeds; if it fails, remove the file by hand. Do not type secret values into the shell.
 
@@ -324,7 +337,7 @@ Paths:
 - `kv/apps/minio/minio-oidc-credentials`
 - `kv/apps/argocd/argo-oidc-secrets`
 
-Argo CD starts with local admin (`admin.enabled: true`) if `argo-oidc-secrets` is missing. OpenBao admin uses the root token; OIDC login needs Keycloak. Raft snapshots authenticate with the `openbao-raft-snapshot` ServiceAccount and upload with `openbao-raft-snapshot-minio` from Ansible vault, not `minio-credentials`. Leave the sealed-secrets controller installed until leftover live SealedSecrets are gone.
+Argo CD starts with local admin (`admin.enabled: true`) if `argo-oidc-secrets` is missing. OpenBao admin uses the root token; OIDC login needs Keycloak. Raft snapshots authenticate with the `openbao-raft-snapshot` ServiceAccount and upload with `openbao-raft-snapshot-minio` from Ansible vault, not `minio-credentials`.
 
 Not yet done: per-namespace KV policies/roles for in-app service logins.
 The `ansible` AppRole and its connection settings

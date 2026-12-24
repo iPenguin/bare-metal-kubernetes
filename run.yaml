@@ -176,17 +176,6 @@
       when:
         - inventory_hostname in k8s_controller
 
-- name: Deploy Sealed Secrets
-  hosts:
-    - controllers
-  tags:
-    - cd
-    - secrets
-  roles:
-    - role: sealed-secrets
-      when:
-        - inventory_hostname in k8s_controller
-
 - name: Deploy OpenBao HA cluster
   hosts:
     - controllers

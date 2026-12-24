@@ -15,13 +15,16 @@
 #   ansible-playbook openbao-cluster-init.yaml --tags openbao-cluster-init
 #
 # Usage (re-run auth config only, cluster already initialized):
-#   Delete .openbao-cluster-init.json, then re-run the same command.
+#   Confirm vault_openbao_cluster_root_token and
+#   vault_openbao_cluster_recovery_keys are in openbao_generated.yaml,
+#   then shred .openbao-cluster-init.json if it still exists. That file
+#   holds the root token and recovery keys and may be the only copy.
 #   Init tasks are skipped (cluster already initialized); auth config is idempotent.
 #   Policy and AppRole writes overwrite in place. The ansible secret_id is
 #   minted only when vault_openbao_ansible_secret_id is unset.
 #
 # Usage (rotate ansible AppRole secret_id before the 90-day TTL):
-#   Delete .openbao-cluster-init.json, then re-run with
+#   Same capture-file check, then re-run with
 #   -e openbao_rotate_ansible_secret_id=true
 #   The playbook mints a new secret_id, rewrites the vault block, and
 #   destroys the previous secret_id.
@@ -57,9 +60,12 @@
     - name: Refuse to overwrite existing capture file
       ansible.builtin.fail:
         msg: >-
-          {{ _capture_file }} already exists. If recovery keys and root token
-          are already saved in {{ _generated_vault_file }}, delete the capture
-          file and re-run to reconcile auth methods only. The cluster init tasks
+          {{ _capture_file }} already exists. It holds the root token and
+          recovery keys and may be the only copy. Confirm
+          vault_openbao_cluster_root_token and
+          vault_openbao_cluster_recovery_keys are in
+          {{ _generated_vault_file }}, then shred the capture file and
+          re-run to reconcile auth methods only. The cluster init tasks
           will be skipped automatically (cluster is already initialized).
       when: _capture_stat.stat.exists
 

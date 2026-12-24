@@ -487,8 +487,7 @@ the matching `*_SHA256` must be updated by hand from the release checksum file.
 
 Excluded, each with a reason in the script:
 - `SKIP_KINDS` applies to every rendered object, repo-owned and chart output alike:
-  `CustomResourceDefinition` (no schema in either catalog) and `SealedSecret` (the
-  catalog schema rejects the `creationTimestamp: null` kubeseal writes).
+  `CustomResourceDefinition` (no schema in either catalog).
 - `KNOWN_INVALID`: Service `gitea-http` from the gitea chart renders an empty
   `targetPort`; the validator patches that one field to the Service's `port` and
   still schema-checks the object.

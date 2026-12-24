@@ -16,7 +16,7 @@ This repo does basic configuration for the following components:
 - **Kubernetes [metrics-server](https://github.com/kubernetes-sigs/metrics-server)** - for basic resource monitoring
 - **[Prometheus](https://prometheus.io/)/[Grafana](https://grafana.com/)** - for advanced resource monitoring and visualization
 - **[LLDAP](https://www.lldap.com/)** - For centralized identity management
-- **[OpenBao](https://openbao.org/)** - For app secrets (External Secrets). The sealed-secrets controller stays until leftover SealedSecrets are confirmed gone
+- **[OpenBao](https://openbao.org/)** - For app secrets (External Secrets)
 - **[gVisor](https://gvisor.dev/)** - sandboxed RuntimeClass `gvisor` on workers (CRI-O 1.37+), used by the agent box (docs/apps.md)
 
 ## Setup
@@ -94,9 +94,6 @@ synced by an ExternalSecret against ClusterSecretStore `openbao`
 `openbao-testing` instead. Import a live Secret with
 `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
 Compare a live Secret to OpenBao with `--check`; it prints only match or differ.
-
-Do not add new SealedSecrets. The sealed-secrets controller stays installed
-until leftover live SealedSecrets are confirmed replaced.
 
 ## Docs
 

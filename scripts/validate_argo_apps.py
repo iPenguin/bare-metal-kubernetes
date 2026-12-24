@@ -65,7 +65,6 @@ K8S_SCHEMA = (
 # These skips apply to every rendered object, repo-owned and chart output alike.
 SKIP_KINDS: dict[str, str] = {
     "CustomResourceDefinition": "no apiextensions.k8s.io schema in either catalog; chart-owned CRD bodies",
-    "SealedSecret": "catalog schema rejects the `creationTimestamp: null` that kubeseal writes; payload is encrypted",  # pragma: allowlist secret
 }
 
 # Per-resource fixes applied before validation: (app, kind, name) -> reason.
