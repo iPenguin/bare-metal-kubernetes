@@ -211,10 +211,11 @@ This playbook:
 7. Creates policies: `admin`, `eso`, `eso-testing`, `raft-snapshot`, and
    `ansible` (AppRole for `community.hashi_vault` lookups of `kv/ansible/*`).
    The `ansible` AppRole `secret_id` TTL is 90 days (`2160h`).
-8. Creates the ESO Kubernetes role bound to the `external-secrets` SA, and
-   `eso-testing` bound to SA `openbao-eso` in `*-testing` namespaces.
-9. Mints the raft-snapshot token and creates both K8s secrets
-   (`openbao-raft-snapshot-token`, `openbao-raft-snapshot-minio`).
+8. Creates the ESO Kubernetes role bound to the `external-secrets` SA,
+   `eso-testing` bound to SA `openbao-eso` in `*-testing` namespaces, and
+   `raft-snapshot` bound to SA `openbao-raft-snapshot` in the `openbao`
+   namespace (`ttl=15m`, policy `raft-snapshot`).
+9. Creates the K8s Secret `openbao-raft-snapshot-minio` for snapshot uploads.
 10. Enables KV v2 at path `kv/`.
 
 All auth method and policy writes are idempotent (PUT semantics). Auth
@@ -265,7 +266,9 @@ shred -u .openbao-cluster-init.json
 3. Reboot the Pi — cluster pods stay unsealed (token cached), Pi
    re-unseals itself within ~30s.
 
-4. Manually trigger a snapshot to confirm MinIO upload works:
+4. Manually trigger a snapshot to confirm MinIO upload works. The job
+   logs in with Kubernetes auth on each run; there is no stored OpenBao
+   snapshot token.
    ```bash
    kubectl -n openbao create job --from=cronjob/openbao-raft-snapshot test-snap
    kubectl -n openbao logs -f job/test-snap
@@ -313,7 +316,7 @@ Paths:
 - `kv/apps/minio/minio-oidc-credentials`
 - `kv/apps/argocd/argo-oidc-secrets`
 
-Argo CD starts with local admin (`admin.enabled: true`) if `argo-oidc-secrets` is missing. OpenBao admin uses the root token; OIDC login needs Keycloak. Raft snapshots use `openbao-raft-snapshot-minio` from Ansible vault, not `minio-credentials`. Leave the sealed-secrets controller installed until leftover live SealedSecrets are gone.
+Argo CD starts with local admin (`admin.enabled: true`) if `argo-oidc-secrets` is missing. OpenBao admin uses the root token; OIDC login needs Keycloak. Raft snapshots authenticate with the `openbao-raft-snapshot` ServiceAccount and upload with `openbao-raft-snapshot-minio` from Ansible vault, not `minio-credentials`. Leave the sealed-secrets controller installed until leftover live SealedSecrets are gone.
 
 Not yet done: per-namespace KV policies/roles for in-app service logins.
 The `ansible` AppRole and its connection settings

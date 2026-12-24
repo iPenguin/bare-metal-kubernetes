@@ -4,13 +4,14 @@
 # This is the supported restore path - PVC backups (via Velero) are a
 # coarse-grained fallback that is not crash-consistent for Raft.
 #
-# Requires two secrets in the {{ openbao_namespace }} namespace, populated
-# by the operator after cluster init (see docs/openbao-bootstrap.md, Section I):
-#   - openbao-raft-snapshot-token  (key: token)
-#   - openbao-raft-snapshot-minio  (keys: access_key, secret_key)
+# Each run logs in with Kubernetes auth as ServiceAccount
+# {{ openbao_raft_snapshot_service_account }} (role {{ openbao_raft_snapshot_role }}).
+# MinIO keys come from Secret openbao-raft-snapshot-minio
+# (keys: access_key, secret_key), created by openbao-cluster-init.yaml.
 #
-# Until those secrets exist the CronJob will fail; that is acceptable
-# until migration time.
+# Until cluster-init has written the Kubernetes auth role, and until the
+# MinIO Secret exists, the CronJob fails. That is acceptable on a fresh
+# cluster until bootstrap finishes.
 
 apiVersion: batch/v1
 kind: CronJob
@@ -27,6 +28,8 @@ spec:
       backoffLimit: 1
       template:
         spec:
+          serviceAccountName: {{ openbao_raft_snapshot_service_account }}
+          automountServiceAccountToken: true
           restartPolicy: OnFailure
           initContainers:
             - name: snapshot
@@ -35,18 +38,60 @@ spec:
               env:
                 - name: BAO_ADDR
                   value: "http://openbao-active.{{ openbao_namespace }}.svc:8200"
-                - name: BAO_TOKEN
-                  valueFrom:
-                    secretKeyRef:
-                      name: openbao-raft-snapshot-token
-                      key: token
+                - name: BAO_K8S_ROLE
+                  value: "{{ openbao_raft_snapshot_role }}"
               command:
                 - /bin/sh
                 - -ec
                 - |
+                  jwt_file=/var/run/secrets/kubernetes.io/serviceaccount/token
+                  login_json=/tmp/openbao-k8s-login.json
+                  login_out=/tmp/openbao-k8s-login.out
+                  snap=""
+                  cleanup() {
+                    rm -f "$login_json" "$login_out"
+                    unset BAO_TOKEN jwt
+                  }
+                  trap cleanup EXIT
+                  if [ ! -s "$jwt_file" ]; then
+                    echo "raft-snapshot: missing service account token" >&2
+                    exit 1
+                  fi
+                  umask 077
+                  jwt=$(cat "$jwt_file")
+                  jwt=$(printf '%s' "$jwt" | tr -d '\n\r')
+                  printf '{"role":"%s","jwt":"%s"}' "$BAO_K8S_ROLE" "$jwt" > "$login_json"
+                  unset jwt
+                  if ! bao write -format=json auth/kubernetes/login - < "$login_json" > "$login_out"; then
+                    echo "raft-snapshot: kubernetes auth login failed" >&2
+                    exit 1
+                  fi
+                  rm -f "$login_json"
+                  BAO_TOKEN=$(tr -d '\n\r' < "$login_out" | sed -n 's/.*"client_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+                  rm -f "$login_out"
+                  if [ -z "$BAO_TOKEN" ]; then
+                    echo "raft-snapshot: login returned no client token" >&2
+                    exit 1
+                  fi
+                  export BAO_TOKEN
                   ts=$(date -u +%Y%m%dT%H%M%SZ)
-                  bao operator raft snapshot save "/share/openbao-${ts}.snap"
-                  ls -la /share
+                  snap="/share/openbao-${ts}.snap"
+                  if ! bao operator raft snapshot save "$snap"; then
+                    rm -f "$snap"
+                    echo "raft-snapshot: snapshot save failed" >&2
+                    exit 1
+                  fi
+                  if [ ! -s "$snap" ]; then
+                    rm -f "$snap"
+                    echo "raft-snapshot: snapshot file empty or missing" >&2
+                    exit 1
+                  fi
+                  size=$(wc -c < "$snap")
+                  if [ "$size" -lt 1024 ]; then
+                    rm -f "$snap"
+                    echo "raft-snapshot: snapshot file too small" >&2
+                    exit 1
+                  fi
               volumeMounts:
                 - name: share
                   mountPath: /share
@@ -71,23 +116,38 @@ spec:
                 - /bin/sh
                 - -ec
                 - |
-                  snap=$(ls -t /share/openbao-*.snap | head -1)
-                  ts=$(basename "$snap" .snap | sed 's/^openbao-//')
+                  snap=""
+                  for f in /share/openbao-*.snap; do
+                    [ -f "$f" ] || continue
+                    snap=$f
+                  done
+                  if [ -z "$snap" ] || [ ! -s "$snap" ]; then
+                    echo "raft-snapshot: no valid snapshot file to upload" >&2
+                    exit 1
+                  fi
+                  size=$(wc -c < "$snap")
+                  if [ "$size" -lt 1024 ]; then
+                    echo "raft-snapshot: snapshot file too small to upload" >&2
+                    exit 1
+                  fi
+                  base=$(basename "$snap" .snap)
+                  ts=${base#openbao-}
                   aws --endpoint-url {{ openbao_raft_snapshot_minio_endpoint }} \
                       s3 cp "$snap" \
                       "s3://{{ openbao_raft_snapshot_minio_bucket }}/{{ openbao_raft_snapshot_minio_prefix }}/openbao-${ts}.snap"
-                  # Prune old snapshots beyond retention window
                   cutoff=$(date -u -d "-{{ openbao_raft_snapshot_retention_days }} days" +%s)
+                  list=/tmp/openbao-snap-list
                   aws --endpoint-url {{ openbao_raft_snapshot_minio_endpoint }} \
                       s3 ls "s3://{{ openbao_raft_snapshot_minio_bucket }}/{{ openbao_raft_snapshot_minio_prefix }}/" \
-                    | while read -r d t _ f; do
-                        [ -z "$f" ] && continue
-                        ftime=$(date -u -d "$d $t" +%s 2>/dev/null || echo 0)
-                        if [ "$ftime" -lt "$cutoff" ]; then
-                          aws --endpoint-url {{ openbao_raft_snapshot_minio_endpoint }} \
-                              s3 rm "s3://{{ openbao_raft_snapshot_minio_bucket }}/{{ openbao_raft_snapshot_minio_prefix }}/$f"
-                        fi
-                      done
+                      > "$list"
+                  while read -r d t _ f; do
+                    [ -z "$f" ] && continue
+                    ftime=$(date -u -d "$d $t" +%s 2>/dev/null || echo 0)
+                    if [ "$ftime" -lt "$cutoff" ]; then
+                      aws --endpoint-url {{ openbao_raft_snapshot_minio_endpoint }} \
+                          s3 rm "s3://{{ openbao_raft_snapshot_minio_bucket }}/{{ openbao_raft_snapshot_minio_prefix }}/$f"
+                    fi
+                  done < "$list"
               volumeMounts:
                 - name: share
                   mountPath: /share
