@@ -190,8 +190,11 @@ ssh ansible@bao1.clt.milco.casa \
 ansible-playbook run.yaml --tags openbao
 ```
 
-Helm installs the chart. Pods come up sealed until cluster init runs.
-The Transit auto-unseal token is already wired in from the helm values.
+Helm installs the chart. The StatefulSet update strategy is `OnDelete`,
+so an image bump updates the template without restarting pods until each
+pod is deleted. Pods come up sealed until cluster init runs, then
+auto-unseal with Transit on the Pi. The Transit auto-unseal token is
+already wired in from the helm values.
 
 ## H+I. Initialize cluster-OpenBao and configure auth methods
 
@@ -214,7 +217,7 @@ This playbook:
 8. Creates the ESO Kubernetes role bound to the `external-secrets` SA,
    `eso-testing` bound to SA `openbao-eso` in `*-testing` namespaces, and
    `raft-snapshot` bound to SA `openbao-raft-snapshot` in the `openbao`
-   namespace (`ttl=15m`, policy `raft-snapshot`).
+   namespace (`token_ttl=15m`, `token_max_ttl=15m`, policy `raft-snapshot`).
 9. Creates the K8s Secret `openbao-raft-snapshot-minio` for snapshot uploads.
 10. Enables KV v2 at path `kv/`.
 
@@ -274,6 +277,11 @@ shred -u .openbao-cluster-init.json
    kubectl -n openbao logs -f job/test-snap
    # should upload to minio-local.clt.milco.casa/openbao-snapshots/openbao-raft-snapshots/
    ```
+   After a chart or image bump, restart OpenBao pods one at a time so
+   the new version takes effect: standbys first (`openbao-active=false`),
+   active last (`openbao-active=true`). Wait until each pod is Ready,
+   unsealed (`openbao-sealed=false`), and listed by
+   `bao operator raft list-peers`. Transit on the Pi unseals them.
 
 5. `kubectl get pods -n external-secrets` — ESO controllers Running.
    `kubectl get clustersecretstore openbao` should be Valid. App

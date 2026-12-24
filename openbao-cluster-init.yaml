@@ -477,6 +477,8 @@
         namespace: "{{ _ns }}"
         pod: "{{ _pod }}"
         command: "/bin/sh -c {{ _script | quote }}"
+      register: _raft_snapshot_policy
+      failed_when: _raft_snapshot_policy.rc != 0
       no_log: true
 
     # ---- Kubernetes roles ----
@@ -518,12 +520,15 @@
           bao write auth/kubernetes/role/raft-snapshot
           bound_service_account_names=openbao-raft-snapshot
           bound_service_account_namespaces={{ _ns }}
-          policies=raft-snapshot
-          ttl=15m
+          token_policies=raft-snapshot
+          token_ttl=15m
+          token_max_ttl=15m
       kubernetes.core.k8s_exec:
         namespace: "{{ _ns }}"
         pod: "{{ _pod }}"
         command: "/bin/sh -c {{ _script | quote }}"
+      register: _raft_snapshot_role
+      failed_when: _raft_snapshot_role.rc != 0
       no_log: true
 
     # ---- Ansible access (AppRole used by community.hashi_vault lookups) ----

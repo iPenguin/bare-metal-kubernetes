@@ -6,6 +6,7 @@
 #
 # Each run logs in with Kubernetes auth as ServiceAccount
 # {{ openbao_raft_snapshot_service_account }} (role {{ openbao_raft_snapshot_role }}).
+# The projected SA token is mounted only in the snapshot container.
 # MinIO keys come from Secret openbao-raft-snapshot-minio
 # (keys: access_key, secret_key), created by openbao-cluster-init.yaml.
 #
@@ -29,12 +30,19 @@ spec:
       template:
         spec:
           serviceAccountName: {{ openbao_raft_snapshot_service_account }}
-          automountServiceAccountToken: true
+          automountServiceAccountToken: false
           restartPolicy: OnFailure
+          securityContext:
+            fsGroup: 1000
           initContainers:
             - name: snapshot
               image: openbao/openbao:{{ openbao_image_version }}
               imagePullPolicy: IfNotPresent
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 100
+                runAsGroup: 1000
+                allowPrivilegeEscalation: false
               env:
                 - name: BAO_ADDR
                   value: "http://openbao-active.{{ openbao_namespace }}.svc:8200"
@@ -44,31 +52,30 @@ spec:
                 - /bin/sh
                 - -ec
                 - |
-                  jwt_file=/var/run/secrets/kubernetes.io/serviceaccount/token
-                  login_json=/tmp/openbao-k8s-login.json
-                  login_out=/tmp/openbao-k8s-login.out
+                  jwt_file=/var/run/secrets/openbao/token
                   snap=""
-                  cleanup() {
-                    rm -f "$login_json" "$login_out"
-                    unset BAO_TOKEN jwt
+                  revoke_token() {
+                    if [ -n "${BAO_TOKEN:-}" ]; then
+                      if ! bao token revoke -self >/dev/null; then
+                        echo "raft-snapshot: warning: token revoke failed" >&2
+                      fi
+                      unset BAO_TOKEN
+                    fi
+                    unset jwt
                   }
-                  trap cleanup EXIT
+                  trap revoke_token EXIT
                   if [ ! -s "$jwt_file" ]; then
                     echo "raft-snapshot: missing service account token" >&2
                     exit 1
                   fi
-                  umask 077
                   jwt=$(cat "$jwt_file")
                   jwt=$(printf '%s' "$jwt" | tr -d '\n\r')
-                  printf '{"role":"%s","jwt":"%s"}' "$BAO_K8S_ROLE" "$jwt" > "$login_json"
-                  unset jwt
-                  if ! bao write -format=json auth/kubernetes/login - < "$login_json" > "$login_out"; then
+                  if ! BAO_TOKEN=$(printf '{"role":"%s","jwt":"%s"}' "$BAO_K8S_ROLE" "$jwt" | bao write -field=token auth/kubernetes/login -); then
+                    unset jwt
                     echo "raft-snapshot: kubernetes auth login failed" >&2
                     exit 1
                   fi
-                  rm -f "$login_json"
-                  BAO_TOKEN=$(tr -d '\n\r' < "$login_out" | sed -n 's/.*"client_token"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-                  rm -f "$login_out"
+                  unset jwt
                   if [ -z "$BAO_TOKEN" ]; then
                     echo "raft-snapshot: login returned no client token" >&2
                     exit 1
@@ -95,6 +102,9 @@ spec:
               volumeMounts:
                 - name: share
                   mountPath: /share
+                - name: openbao-token
+                  mountPath: /var/run/secrets/openbao
+                  readOnly: true
           containers:
             - name: uploader
               image: amazon/aws-cli:2.17.45
@@ -137,20 +147,44 @@ spec:
                       "s3://{{ openbao_raft_snapshot_minio_bucket }}/{{ openbao_raft_snapshot_minio_prefix }}/openbao-${ts}.snap"
                   cutoff=$(date -u -d "-{{ openbao_raft_snapshot_retention_days }} days" +%s)
                   list=/tmp/openbao-snap-list
+                  parsed=/tmp/openbao-snap-parsed
                   aws --endpoint-url {{ openbao_raft_snapshot_minio_endpoint }} \
                       s3 ls "s3://{{ openbao_raft_snapshot_minio_bucket }}/{{ openbao_raft_snapshot_minio_prefix }}/" \
                       > "$list"
+                  : > "$parsed"
                   while read -r d t _ f; do
-                    [ -z "$f" ] && continue
-                    ftime=$(date -u -d "$d $t" +%s 2>/dev/null || echo 0)
-                    if [ "$ftime" -lt "$cutoff" ]; then
-                      aws --endpoint-url {{ openbao_raft_snapshot_minio_endpoint }} \
-                          s3 rm "s3://{{ openbao_raft_snapshot_minio_bucket }}/{{ openbao_raft_snapshot_minio_prefix }}/$f"
-                    fi
+                    [ -n "$f" ] || continue
+                    case "$f" in
+                      openbao-*.snap) ;;
+                      *) continue ;;
+                    esac
+                    ftime=$(date -u -d "$d $t" +%s 2>/dev/null) || continue
+                    printf '%s %s\n' "$f" "$ftime" >> "$parsed"
                   done < "$list"
+                  sort -k1,1 "$parsed" > "${parsed}.sorted"
+                  count=$(wc -l < "${parsed}.sorted")
+                  if [ "$count" -gt 7 ]; then
+                    delete_upto=$((count - 7))
+                    n=0
+                    while read -r f ftime; do
+                      n=$((n + 1))
+                      [ "$n" -le "$delete_upto" ] || break
+                      if [ "$ftime" -lt "$cutoff" ]; then
+                        aws --endpoint-url {{ openbao_raft_snapshot_minio_endpoint }} \
+                            s3 rm "s3://{{ openbao_raft_snapshot_minio_bucket }}/{{ openbao_raft_snapshot_minio_prefix }}/$f"
+                      fi
+                    done < "${parsed}.sorted"
+                  fi
               volumeMounts:
                 - name: share
                   mountPath: /share
           volumes:
             - name: share
               emptyDir: {}
+            - name: openbao-token
+              projected:
+                defaultMode: 288
+                sources:
+                  - serviceAccountToken:
+                      path: token
+                      expirationSeconds: 600
