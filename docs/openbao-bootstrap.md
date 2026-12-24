@@ -284,12 +284,15 @@ namespaces. Test apps use `openbao-testing` (role and templated policy
 `eso-testing`): each `*-testing` namespace reads only `kv/apps/<its namespace>/*`.
 New secrets go in `kv/apps/` via ExternalSecret, not Sealed Secrets. Import with `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
 
-On a fresh cluster, `scripts/openbao-import-secret.sh` cannot run: those live Secrets do not exist yet. After OpenBao init and before Argo CD syncs apps, either restore a Raft snapshot that already contains the paths, or write each path with `bao kv put`. Prompt for the token with a hidden read, pipe the token and JSON on stdin, and do not type secret values into the shell:
+On a fresh cluster, `scripts/openbao-import-secret.sh` cannot run: those live Secrets do not exist yet. After OpenBao init and before Argo CD syncs apps, either restore a Raft snapshot that already contains the paths, or write each path with `bao kv put`. Create `secret.json` with mode 0600, type the token and press Enter, then paste the second block. Delete `secret.json` afterwards. Do not type secret values into the shell.
 
 ```bash
 printf 'OpenBao token: ' >&2
 read -rs token
 printf '\n' >&2
+```
+
+```bash
 {
   printf '%s\n' "$token"
   cat secret.json
@@ -298,6 +301,7 @@ printf '\n' >&2
   BAO_TOKEN="$BAO_TOKEN" BAO_ADDR=http://127.0.0.1:8200 bao kv put -mount=kv apps/<namespace>/<secret-name> -
 '
 unset token
+rm -f secret.json
 ```
 
 Paths:

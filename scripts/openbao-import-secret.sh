@@ -13,14 +13,28 @@
 set -euo pipefail
 set +x
 
+usage() {
+  echo "usage: $0 [--check] <namespace> <secret-name>" >&2
+  exit 1
+}
+
 mode=import
 if [ "${1:-}" = "--check" ]; then
   mode=check
   shift
+elif [ "${1:-}" != "" ] && [ "${1#-}" != "$1" ]; then
+  usage
 fi
 
-ns=${1:?usage: $0 [--check] <namespace> <secret-name>}
-name=${2:?usage: $0 [--check] <namespace> <secret-name>}
+if [ "$#" -ne 2 ]; then
+  usage
+fi
+if [ "${1#-}" != "$1" ] || [ "${2#-}" != "$2" ]; then
+  usage
+fi
+
+ns=$1
+name=$2
 
 if [ "$mode" = import ]; then
   read -rsp "OpenBao token: " token
@@ -116,6 +130,9 @@ for key, value in remote.items():
     if not isinstance(value, str):
         fail("OpenBao JSON has a non-string value")
     remote_bytes[key] = value.encode("utf-8")
+
+if not local and not remote_bytes:
+    fail("empty key set")
 
 bad = False
 for key in sorted(set(local) | set(remote_bytes)):
