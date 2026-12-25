@@ -775,8 +775,11 @@ labelled `clt.milco.casa/local-backups`).
 - Server and `mc` images come from Docker Hub, pinned by tag and digest, so a fresh
   cluster does not depend on Harbor. Renovate reads them from the `# renovate:` lines.
 - The chart post-sync hook Job creates the two buckets with `mc`.
-- Rollback needs the pre-upgrade data copy and the old image together; an older
-  binary may not read metadata written by Silo.
+- Rollback: revert the commit. MinIO RELEASE.2025-05-24T17-08-30Z starts on
+  Silo-used data, but a revert keeps Silo writes and deletes; only a full data
+  copy undoes those. The old images are unpublished; the server image remains
+  only in the backup node's cache, or can be built from source commit
+  ecde75f9112f8410cb6cacb4b76193f1475b587e.
 
 ## Test apps
 
