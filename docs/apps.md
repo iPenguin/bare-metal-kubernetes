@@ -764,6 +764,16 @@ volume), and holds only `svc_fixup`'s token from OpenBao
   `OLLAMA_URL`, for example a port-forward):
   `OLLAMA_URL=http://127.0.0.1:11434 python3 argo-apps/apps/renovate-approver/renovate_fixup.py --dry-run --pr <n> --token-file <read-only token file>`.
 
+## Velero
+
+- emptyDir volumes aren't backed up, so data worth keeping belongs on a PVC.
+- Skipping emptyDirs keeps a dead node from stalling the run: DaemonSet pods
+  stay Running in the API, and copying their emptyDirs waits until the backup
+  times out.
+- While a node is down, volumes of pods stuck on it aren't backed up, even
+  if the backup says Completed. Compare the backup's PodVolumeBackups with
+  the PVCs you expect.
+
 ## Silo (local S3 backups)
 
 The `minio` Argo app runs Silo, a MinIO fork, from the OCI chart

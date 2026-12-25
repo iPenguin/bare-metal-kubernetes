@@ -66,6 +66,9 @@ schedules:
       includedResources:
         - "*"
       defaultVolumesToFsBackup: true
+      resourcePolicy:
+        kind: configmap
+        name: velero-volume-policy
       includeClusterResources: true
       storageLocation: local
   offsite-backups:
@@ -83,6 +86,9 @@ schedules:
       includedResources:
         - "*"
       defaultVolumesToFsBackup: true
+      resourcePolicy:
+        kind: configmap
+        name: velero-volume-policy
       includeClusterResources: true
       storageLocation: backblaze
 
