@@ -4,3 +4,4 @@ kind: Kustomization
 resources:
   - secrets-minio.yaml
   - secrets-backblaze.yaml
+  - volume-policy.yaml

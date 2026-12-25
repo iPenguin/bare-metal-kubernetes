@@ -1,0 +1,15 @@
+# emptyDirs hold only scratch data, and DaemonSet emptyDirs on a dead node stall the backup until it times out.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: velero-volume-policy
+  namespace: velero
+data:
+  policies.yaml: |
+    version: v1
+    volumePolicies:
+      - conditions:
+          volumeTypes:
+            - emptyDir
+        action:
+          type: skip
