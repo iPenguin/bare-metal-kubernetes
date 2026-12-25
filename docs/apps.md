@@ -760,6 +760,24 @@ volume), and holds only `svc_fixup`'s token from OpenBao
   `OLLAMA_URL`, for example a port-forward):
   `OLLAMA_URL=http://127.0.0.1:11434 python3 argo-apps/apps/renovate-approver/renovate_fixup.py --dry-run --pr <n> --token-file <read-only token file>`.
 
+## Silo (local S3 backups)
+
+The `minio` Argo app runs Silo, a MinIO fork, from the OCI chart
+`oci://ghcr.io/pgsty/charts/silo`. It stores the local Velero backups and the
+OpenBao Raft snapshots on PV `backups-pv` (hostPath `/mnt/backups` on the node
+labelled `clt.milco.casa/local-backups`).
+
+- Namespace, Argo app, Helm release, Deployment, Services, Secrets, buckets and
+  the `minio-local.clt.milco.casa` / `minio.clt.milco.casa` hosts keep their MinIO names.
+  `nameOverride`, `fullnameOverride` and `serviceAccount.name` pin them.
+- `mode: standalone` and `mountPath: /export` are set explicitly.
+- `deploymentUpdate.type: Recreate`, so an update never runs two servers on the same data.
+- Server and `mc` images come from Docker Hub, pinned by tag and digest, so a fresh
+  cluster does not depend on Harbor. Renovate reads them from the `# renovate:` lines.
+- The chart post-sync hook Job creates the two buckets with `mc`.
+- Rollback needs the pre-upgrade data copy and the old image together; an older
+  binary may not read metadata written by Silo.
+
 ## Test apps
 
 Side projects deploy for testing from the Gitea org `homelab`

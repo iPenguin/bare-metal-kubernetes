@@ -1,7 +1,25 @@
 mode: standalone
+mountPath: /export
+
+# Keep the MinIO resource names, labels and selectors (the Deployment selector is immutable).
+nameOverride: minio
+fullnameOverride: minio
+serviceAccount:
+  name: minio-sa
+
+# Stop the old pod before starting the new one; never two servers on /export.
+deploymentUpdate:
+  type: Recreate
 
 image:
-  tag: RELEASE.2025-05-24T17-08-30Z
+  repository: docker.io/pgsty/silo
+  # renovate: datasource=docker depName=docker.io/pgsty/silo
+  tag: RELEASE.2026-12-16T00-00-00Z@sha256:e4c99e238f95c277084ff4ea3d1767cda5cd53739d1405d86f5bb6cfa5022d8f
+
+mcImage:
+  repository: docker.io/pgsty/mc
+  # renovate: datasource=docker depName=docker.io/pgsty/mc
+  tag: RELEASE.2026-12-16T00-00-00Z@sha256:6dbd022bd3c11bad8242646240b8fcd28f6facc1121b3616f6d0a49771f05080
 
 # Persistence configuration using the mounted drive
 persistence:

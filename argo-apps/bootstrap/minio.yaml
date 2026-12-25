@@ -5,7 +5,7 @@ metadata:
   name: minio
   namespace: argocd
 spec:
-  description: Minio local backups
+  description: Silo (MinIO-compatible) local backups
   destinations:
     - namespace: argocd
       server: '*'
@@ -16,4 +16,4 @@ spec:
       kind: '*'
   sourceRepos:
     - https://github.com/ipenguin/bare-metal-kubernetes.git
-    - https://charts.min.io/
+    - "oci://ghcr.io/pgsty/charts/silo"
