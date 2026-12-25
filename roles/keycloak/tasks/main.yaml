@@ -318,21 +318,6 @@
   tags:
     - harbor-oidc
 
-- name: Create MinIO realm roles in Keycloak
-  middleware_automation.keycloak.keycloak_role:
-    auth_keycloak_url: "{{ keycloak.url }}"
-    auth_username: "{{ keycloak.admin_username }}"
-    auth_password: "{{ keycloak_admin_password }}"
-    auth_realm: "{{ keycloak.admin_realm }}"
-    realm: "{{ keycloak.realm }}"
-    state: present
-    name: "{{ item }}"
-    description: "MinIO {{ item }} policy"
-  loop:
-    - app-minio-admins
-    - app-minio-users
-  no_log: true
-
 - name: Create MinIO OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:
     auth_keycloak_url: "{{ keycloak.url }}"
@@ -358,18 +343,22 @@
       - openid
       - profile
       - email
-    protocol_mappers:
-      - name: "policy"
-        protocol: openid-connect
-        protocolMapper: oidc-usermodel-realm-role-mapper
-        config:
-          claim.name: "policy"
-          jsonType.label: "String"
-          multivalued: "true"
-          access.token.claim: "true"
-          id.token.claim: "true"
-          userinfo.token.claim: "false"
-          usermodel.realmRoleMapping.rolePrefix: ""
+      - groups
+  no_log: true
+
+# keycloak_client ignores scope changes on an existing client.
+- name: Set MinIO OIDC client default scopes in Keycloak
+  middleware_automation.keycloak.keycloak_client_scope_type:
+    auth_keycloak_url: "{{ keycloak.url }}"
+    auth_username: "{{ keycloak.admin_username }}"
+    auth_password: "{{ keycloak_admin_password }}"
+    auth_realm: "{{ keycloak.admin_realm }}"
+    realm: "{{ keycloak.realm }}"
+    client_id: minio
+    default_client_scopes:
+      - profile
+      - email
+      - groups
   no_log: true
 
 - name: Create OpenBao OIDC client in Keycloak

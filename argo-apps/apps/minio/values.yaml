@@ -69,14 +69,30 @@ oidc:
   clientId: "minio"
   existingClientSecretName: "minio-oidc-credentials"
   existingClientSecretKey: "clientSecret"
-  claimName: "policy"
-  scopes: "openid,profile,email"
+  claimName: "groups"
+  scopes: "openid,profile,email,groups"
   redirectUri: "https://minio.clt.milco.casa/oauth_callback"
   displayName: "Homelab"
 
 environment:
   MINIO_BROWSER_REDIRECT_URL: "https://minio.clt.milco.casa"
   MINIO_SERVER_URL: "https://minio-local.clt.milco.casa"
+
+# Same statements as the built-in consoleAdmin. The name matches the Keycloak
+# group, because Silo looks up a policy per group in the claim.
+policies:
+  - name: app-minio-admins
+    statements:
+      - effect: Allow
+        actions: ["admin:*"]
+      - effect: Allow
+        actions: ["kms:*"]
+      - effect: Allow
+        resources: ["arn:aws:s3:::*"]
+        actions: ["s3:*"]
+      - effect: Allow
+        resources: ["arn:aws:s3tables:::*"]
+        actions: ["s3tables:*"]
 
 postJob:
   securityContext:
