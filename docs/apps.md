@@ -779,6 +779,7 @@ labelled `clt.milco.casa/local-backups`).
 - Server and `mc` images come from Docker Hub, pinned by tag and digest, so a fresh
   cluster does not depend on Harbor. Renovate reads them from the `# renovate:` lines.
 - The chart post-sync hook Job creates the two buckets with `mc` and runs as uid 1000.
+- Members of the Keycloak group `app-minio-admins` get admin through the policy of the same name; other users are refused. For a change to both sides, run the Keycloak role before Argo syncs Silo.
 - Rollback: revert the commit and apply the reverted
   `argo-apps/bootstrap/minio.yaml` before pushing (Argo CD does not sync it).
   MinIO RELEASE.2025-05-24T17-08-30Z starts on Silo-used data, but a revert
