@@ -647,6 +647,7 @@
     name: harbor-secrets
     namespace: harbor
   register: _harbor_secrets
+  no_log: true
   tags:
     - harbor-oidc
 
