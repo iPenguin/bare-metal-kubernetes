@@ -12,6 +12,10 @@
             and (minio_client_secret is string and minio_client_secret | length > 0)
             and (filebrowser_client_secret is string and filebrowser_client_secret | length > 0)
           }}
+        argocd_client_secret: "{{ argocd_client_secret }}"
+        harbor_client_secret: "{{ harbor_client_secret }}"
+        minio_client_secret: "{{ minio_client_secret }}"
+        filebrowser_client_secret: "{{ filebrowser_client_secret }}"
       no_log: true
 
   rescue:
@@ -438,8 +442,6 @@
     return_content: true
   register: _keycloak_token
   no_log: true
-  tags:
-    - harbor-oidc
 
 - name: Look up minio client UUID
   ansible.builtin.uri:
@@ -463,6 +465,22 @@
       secret: "{{ minio_client_secret }}"
     status_code: [204]
   no_log: true
+
+- name: Get Keycloak admin token
+  ansible.builtin.uri:
+    url: "{{ keycloak.url }}/realms/{{ keycloak.admin_realm }}/protocol/openid-connect/token"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      client_id: admin-cli
+      username: "{{ keycloak.admin_username }}"
+      password: "{{ keycloak_admin_password }}"
+      grant_type: password
+    return_content: true
+  register: _keycloak_token
+  no_log: true
+  tags:
+    - harbor-oidc
 
 - name: Look up harbor client UUID
   ansible.builtin.uri:
@@ -511,6 +529,20 @@
   tags:
     - harbor-oidc
 
+- name: Get Keycloak admin token
+  ansible.builtin.uri:
+    url: "{{ keycloak.url }}/realms/{{ keycloak.admin_realm }}/protocol/openid-connect/token"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      client_id: admin-cli
+      username: "{{ keycloak.admin_username }}"
+      password: "{{ keycloak_admin_password }}"
+      grant_type: password
+    return_content: true
+  register: _keycloak_token
+  no_log: true
+
 - name: Look up openbao client UUID
   ansible.builtin.uri:
     url: "{{ keycloak.url }}/admin/realms/{{ keycloak.realm }}/clients?clientId=openbao"
@@ -534,6 +566,20 @@
     status_code: [204]
   no_log: true
 
+- name: Get Keycloak admin token
+  ansible.builtin.uri:
+    url: "{{ keycloak.url }}/realms/{{ keycloak.admin_realm }}/protocol/openid-connect/token"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      client_id: admin-cli
+      username: "{{ keycloak.admin_username }}"
+      password: "{{ keycloak_admin_password }}"
+      grant_type: password
+    return_content: true
+  register: _keycloak_token
+  no_log: true
+
 - name: Look up argocd client UUID
   ansible.builtin.uri:
     url: "{{ keycloak.url }}/admin/realms/{{ keycloak.realm }}/clients?clientId=argocd"
@@ -555,6 +601,20 @@
     body:
       secret: "{{ argocd_client_secret }}"
     status_code: [204]
+  no_log: true
+
+- name: Get Keycloak admin token
+  ansible.builtin.uri:
+    url: "{{ keycloak.url }}/realms/{{ keycloak.admin_realm }}/protocol/openid-connect/token"
+    method: POST
+    body_format: form-urlencoded
+    body:
+      client_id: admin-cli
+      username: "{{ keycloak.admin_username }}"
+      password: "{{ keycloak_admin_password }}"
+      grant_type: password
+    return_content: true
+  register: _keycloak_token
   no_log: true
 
 - name: Look up filebrowser client UUID
@@ -587,6 +647,7 @@
     name: harbor-secrets
     namespace: harbor
   register: _harbor_secrets
+  no_log: true
   tags:
     - harbor-oidc
 
