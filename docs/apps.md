@@ -514,7 +514,8 @@ younger than 48 hours never get a PR. Repos can't override that.
 - Renovate only gets release timestamps for Docker images from Docker Hub, so
   with the enforced 48-hour minimum age, updates for images on Quay, GHCR and
   other registries stay under Pending Status Checks on the Dependency Dashboard
-  until someone ticks them.
+  until someone ticks them. The ai-base skopeo pin uses Quay's `-immutable`
+  tag because plain tags get rebuilt.
 
 This repo's `renovate.json` covers Argo CD Helm charts
 (`argo-apps/appsets`, `argo-apps/bootstrap`), images in `argo-apps/apps`, and
