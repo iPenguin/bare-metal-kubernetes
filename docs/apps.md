@@ -6,6 +6,8 @@
   data volume, mounted read-only at `/data/nextcloud`. The pod uses `supplementalGroups: [82]`
   (Nextcloud's fsGroup). Add and organize files in Nextcloud; writing straight
   to CephFS leaves Nextcloud stale until `occ files:scan`.
+- Velero backs up only Plex's config. The media is covered by the Nextcloud
+  backup, so a Plex restore also needs the Nextcloud volume.
 - Claim token is OpenBao `kv/apps/plex/plex-secrets`, key `PLEX_CLAIM`. To claim:
   `kubectl -n plex port-forward svc/plex-plex-media-server 32400:32400` and open
   http://localhost:32400/web. Auth is plex.tv, not Keycloak.
