@@ -308,7 +308,7 @@ shred -u .openbao-cluster-init.json
 3. Reboot the Pi — cluster pods stay unsealed (token cached), Pi
    re-unseals itself within ~30s.
 
-4. Manually trigger a snapshot to confirm MinIO upload works. The job
+4. Manually trigger a snapshot to confirm the upload to Silo (the MinIO-compatible S3 store) works. The job
    logs in with Kubernetes auth on each run; there is no stored OpenBao
    snapshot token.
    ```bash

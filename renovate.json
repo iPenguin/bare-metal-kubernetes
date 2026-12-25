@@ -24,6 +24,7 @@
         "/^hosts/group_vars/all/versions\\.yaml$/",
         "/^argo-apps/apps/gitea/values\\.yaml$/",
         "/^argo-apps/apps/ai/open-webui-values\\.yaml$/",
+        "/^argo-apps/apps/minio/values\\.yaml$/",
         "/^\\.gitea/workflows/.+\\.ya?ml$/"
       ],
       "matchStrings": [
@@ -121,7 +122,7 @@
       "automerge": true
     },
     {
-      "description": "Do not automerge kubelet-csr-approver, reflector, external-dns, velero, minio, harbor or the Gitea chart",
+      "description": "Do not automerge kubelet-csr-approver, reflector, external-dns, velero, minio, silo, harbor or the Gitea chart",
       "matchDepNames": [
         "kubelet-csr-approver",
         "reflector",
@@ -132,6 +133,9 @@
         "velero/velero",
         "velero/velero-plugin-for-aws",
         "minio",
+        "ghcr.io/pgsty/charts/silo",
+        "docker.io/pgsty/silo",
+        "docker.io/pgsty/mc",
         "harbor",
         "gitea"
       ],
@@ -144,6 +148,14 @@
         "major"
       ],
       "automerge": false
+    },
+    {
+      "description": "Silo and mc use RELEASE.<date> tags",
+      "matchDepNames": [
+        "docker.io/pgsty/silo",
+        "docker.io/pgsty/mc"
+      ],
+      "versioning": "regex:^RELEASE\\.(?<major>\\d{4})-(?<minor>\\d{2})-(?<patch>\\d{2})T\\d{2}-\\d{2}-\\d{2}Z$"
     },
     {
       "description": "Gitea server bumps run DB migrations and are not automerged",
