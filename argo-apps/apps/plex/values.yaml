@@ -112,3 +112,8 @@ extraVolumes:
     persistentVolumeClaim:
       claimName: plex-nextcloud-media
       readOnly: true
+
+# nextcloud-media is already in Nextcloud's backup; transcode is scratch.
+statefulSet:
+  podAnnotations:
+    backup.velero.io/backup-volumes-excludes: nextcloud-media,pms-transcode
