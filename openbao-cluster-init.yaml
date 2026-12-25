@@ -544,12 +544,30 @@
       vars:
         _script: |
           {{ _bao }} bao policy write ansible - <<'POLICY'
-          # Ansible lookups read kv/ansible/<name> only.
+          # Ansible lookups read kv/ansible/<name>, plus the reused OIDC paths.
           path "kv/data/ansible/*" {
             capabilities = ["read"]
           }
           path "kv/metadata/ansible/*" {
             capabilities = ["read", "list"]
+          }
+          path "kv/data/apps/argocd/argo-oidc-secrets" {
+            capabilities = ["read"]
+          }
+          path "kv/metadata/apps/argocd/argo-oidc-secrets" {
+            capabilities = ["read"]
+          }
+          path "kv/data/apps/minio/minio-oidc-credentials" {
+            capabilities = ["read"]
+          }
+          path "kv/metadata/apps/minio/minio-oidc-credentials" {
+            capabilities = ["read"]
+          }
+          path "kv/data/apps/ai/filebrowser-secrets" {
+            capabilities = ["read"]
+          }
+          path "kv/metadata/apps/ai/filebrowser-secrets" {
+            capabilities = ["read"]
           }
           POLICY
       kubernetes.core.k8s_exec:

@@ -272,7 +272,7 @@
       when:
         - inventory_hostname in k8s_controller
 
-- name: Generate Gitea Actions runner token
+- name: Prepare Gitea namespace and runner network policy
   hosts:
     - controllers
   tags:

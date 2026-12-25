@@ -7,7 +7,7 @@ enabled: true
 
 giteaRootURL: https://git.clt.milco.casa
 
-# Created by the `gitea` ansible role; the same token is handed to gitea via
+# ExternalSecret gitea-runner-token; the same token is handed to gitea via
 # GITEA_RUNNER_REGISTRATION_TOKEN so it is accepted as a global runner token.
 existingSecret: gitea-runner-token
 existingSecretKey: token

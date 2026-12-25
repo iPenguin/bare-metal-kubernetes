@@ -1,4 +1,42 @@
 ---
+- name: Require OIDC client secrets from OpenBao
+  tags:
+    - harbor-oidc
+  block:
+    - name: Check OIDC client secrets are non-empty
+      ansible.builtin.set_fact:
+        _oidc_client_secrets_ok: >-
+          {{
+            (argocd_client_secret is string and argocd_client_secret | length > 0)
+            and (harbor_client_secret is string and harbor_client_secret | length > 0)
+            and (minio_client_secret is string and minio_client_secret | length > 0)
+            and (filebrowser_client_secret is string and filebrowser_client_secret | length > 0)
+          }}
+      no_log: true
+
+  rescue:
+    - name: Fail if OIDC client secrets could not be read from OpenBao
+      ansible.builtin.fail:
+        msg: >-
+          Failed to read an OIDC client secret from OpenBao. Check that
+          OpenBao is unsealed, the ansible AppRole can read the paths in
+          hosts/group_vars/all/apps.yaml, and each key is present and
+          non-empty.
+
+- name: Fail if an OIDC client secret is empty
+  ansible.builtin.fail:
+    msg: >-
+      An OIDC client secret is missing or empty. roles/keycloak reads
+      argocd_client_secret from kv/apps/argocd/argo-oidc-secrets
+      (oidc.clientSecret), minio_client_secret from
+      kv/apps/minio/minio-oidc-credentials (clientSecret),
+      filebrowser_client_secret from kv/apps/ai/filebrowser-secrets
+      (client-secret), and harbor_client_secret from
+      kv/ansible/keycloak-clients (harbor-client-secret).
+  when: not (_oidc_client_secrets_ok | bool)
+  tags:
+    - harbor-oidc
+
 - name: Get Keycloak passwords
   kubernetes.core.k8s_info:
     api_version: v1
@@ -6,6 +44,7 @@
     name: keycloak-passwords
     namespace: keycloak
   register: keycloak_secrets
+  no_log: true
   tags:
     - harbor-oidc
 
@@ -13,6 +52,7 @@
   ansible.builtin.set_fact:
     keycloak_admin_password: "{{ keycloak_secrets.resources[0].data['adminPassword'] | b64decode }}"
     svc_ldap_password: "{{ keycloak_secrets.resources[0].data['BIND_PASSWORD'] | b64decode }}"
+  no_log: true
   tags:
     - harbor-oidc
 
@@ -31,6 +71,7 @@
     state: present
     enabled: true
   register: realm_result
+  no_log: true
 
 - name: Create LDAP user federation for LLDAP in Keycloak
   delegate_to: localhost
@@ -130,6 +171,7 @@
           drop.non.existing.groups.during.sync: "false"
           preserve.group.inheritance: "true"
           alwaysReadValueFromLDAP: "true"
+  no_log: true
 
 - name: Create openid client scope
   middleware_automation.keycloak.keycloak_client_scope:
@@ -158,6 +200,7 @@
           id.token.claim: true
           access.token.claim: true
           userinfo.token.claim: true
+  no_log: true
 
 - name: Create username client scope
   middleware_automation.keycloak.keycloak_client_scope:
@@ -186,6 +229,7 @@
           id.token.claim: true
           access.token.claim: true
           userinfo.token.claim: true
+  no_log: true
 
 - name: Create groups client scope
   middleware_automation.keycloak.keycloak_client_scope:
@@ -213,6 +257,7 @@
           id.token.claim: true
           access.token.claim: true
           userinfo.token.claim: true
+  no_log: true
 
 - name: Create ArgoCD OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:
@@ -237,6 +282,7 @@
       - profile
       - email
       - groups
+  no_log: true
 
 - name: Create Harbor OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:
@@ -264,6 +310,7 @@
       - profile
       - email
       - groups
+  no_log: true
   tags:
     - harbor-oidc
 
@@ -280,6 +327,7 @@
   loop:
     - app-minio-admins
     - app-minio-users
+  no_log: true
 
 - name: Create MinIO OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:
@@ -318,6 +366,7 @@
           id.token.claim: "true"
           userinfo.token.claim: "false"
           usermodel.realmRoleMapping.rolePrefix: ""
+  no_log: true
 
 - name: Create OpenBao OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:
@@ -346,15 +395,7 @@
       - profile
       - email
       - groups
-
-- name: Require FileBrowser client secret to be set
-  ansible.builtin.fail:
-    msg: >-
-      filebrowser_client_secret is not set in hosts/group_vars/all/apps.yaml.
-      Generate one (openssl rand -hex 32), then run:
-        ansible-vault encrypt_string --name filebrowser_client_secret '<secret>'
-      and replace the placeholder value.
-  when: filebrowser_client_secret in ['REPLACE_ME_WITH_ansible-vault_encrypt_string', 'REPLACE_ME', '']
+  no_log: true
 
 - name: Create FileBrowser OIDC client in Keycloak
   middleware_automation.keycloak.keycloak_client:
@@ -382,6 +423,7 @@
       - profile
       - email
       - groups
+  no_log: true
 
 - name: Get Keycloak admin token
   ansible.builtin.uri:
@@ -407,6 +449,7 @@
       Authorization: "Bearer {{ _keycloak_token.json.access_token }}"
     return_content: true
   register: _minio_client_lookup
+  no_log: true
 
 - name: Force-set minio client secret
   ansible.builtin.uri:
@@ -429,6 +472,7 @@
       Authorization: "Bearer {{ _keycloak_token.json.access_token }}"
     return_content: true
   register: _harbor_client_lookup
+  no_log: true
   tags:
     - harbor-oidc
 
@@ -475,6 +519,7 @@
       Authorization: "Bearer {{ _keycloak_token.json.access_token }}"
     return_content: true
   register: _openbao_client_lookup
+  no_log: true
 
 - name: Force-set openbao client secret
   ansible.builtin.uri:
@@ -497,6 +542,7 @@
       Authorization: "Bearer {{ _keycloak_token.json.access_token }}"
     return_content: true
   register: _argocd_client_lookup
+  no_log: true
 
 - name: Force-set argocd client secret
   ansible.builtin.uri:
@@ -519,6 +565,7 @@
       Authorization: "Bearer {{ _keycloak_token.json.access_token }}"
     return_content: true
   register: _filebrowser_client_lookup
+  no_log: true
 
 - name: Force-set filebrowser client secret
   ansible.builtin.uri:
@@ -570,6 +617,6 @@
       oidc_auto_onboard: true
       oidc_verify_cert: true
     status_code: [200]
-  no_log: false
+  no_log: true
   tags:
     - harbor-oidc
