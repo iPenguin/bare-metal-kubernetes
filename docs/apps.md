@@ -775,12 +775,15 @@ labelled `clt.milco.casa/local-backups`).
 - Server and `mc` images come from Docker Hub, pinned by tag and digest, so a fresh
   cluster does not depend on Harbor. Renovate reads them from the `# renovate:` lines.
 - The chart post-sync hook Job creates the two buckets with `mc` and runs as uid 1000.
-- Rollback: revert the commit. MinIO RELEASE.2025-05-24T17-08-30Z starts on
-  Silo-used data, but a revert keeps Silo writes and deletes; only a full data
-  copy undoes those. The old images are unpublished; the server image remains
-  only in the backup node's cache, or can be built from source commit
+- Rollback: revert the commit and apply the reverted
+  `argo-apps/bootstrap/minio.yaml` before pushing (Argo CD does not sync it).
+  MinIO RELEASE.2025-05-24T17-08-30Z starts on Silo-used data, but a revert
+  keeps Silo writes and deletes; only a full data copy undoes those. The old
+  images are unpublished; the server image remains only in the backup node's
+  cache, or can be built from source commit
   ecde75f9112f8410cb6cacb4b76193f1475b587e. The old release is affected by
-  CVE-2026-41145 and CVE-2026-40344 (fixed in Silo), so a rollback should be short-lived.
+  CVE-2026-41145 and CVE-2026-40344 (fixed in Silo), so a rollback should be
+  short-lived.
 
 ## Test apps
 
