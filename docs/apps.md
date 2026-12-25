@@ -770,6 +770,9 @@ volume), and holds only `svc_fixup`'s token from OpenBao
 - Skipping emptyDirs keeps a dead node from stalling the run: DaemonSet pods
   stay Running in the API, and copying their emptyDirs waits until the backup
   times out.
+- While a node is down, volumes of pods stuck on it aren't backed up, even
+  if the backup says Completed. Compare the backup's PodVolumeBackups with
+  the PVCs you expect.
 
 ## Silo (local S3 backups)
 
