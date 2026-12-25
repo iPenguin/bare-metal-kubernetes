@@ -133,7 +133,7 @@
         "velero/velero",
         "velero/velero-plugin-for-aws",
         "minio",
-        "silo",
+        "ghcr.io/pgsty/charts/silo",
         "docker.io/pgsty/silo",
         "docker.io/pgsty/mc",
         "harbor",
@@ -148,6 +148,14 @@
         "major"
       ],
       "automerge": false
+    },
+    {
+      "description": "Silo and mc use RELEASE.<date> tags",
+      "matchDepNames": [
+        "docker.io/pgsty/silo",
+        "docker.io/pgsty/mc"
+      ],
+      "versioning": "regex:^RELEASE\\.(?<major>\\d{4})-(?<minor>\\d{2})-(?<patch>\\d{2})T\\d{2}-\\d{2}-\\d{2}Z$"
     },
     {
       "description": "Gitea server bumps run DB migrations and are not automerged",
