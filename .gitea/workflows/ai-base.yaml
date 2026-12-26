@@ -25,7 +25,8 @@ env:
   REGISTRY: harbor.clt.milco.casa
   IMAGE: harbor.clt.milco.casa/homelab/ai-base
   CONTEXT: images/ai-base
-  SKOPEO: quay.io/skopeo/stable:v1.22
+  # renovate: datasource=docker depName=quay.io/skopeo/stable extractVersion=^(?<version>v.+)$
+  SKOPEO_VERSION: v1.25.1-immutable@sha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281
   # a bit under 168h so the daily cron doesn't push the weekly rebuild out to 8 days
   MAX_AGE_SECONDS: "601200"
 
@@ -49,7 +50,7 @@ jobs:
             echo "no ARG BASE_IMAGE default in $CONTEXT/Dockerfile" >&2
             exit 1
           fi
-          digest=$(docker run --rm "$SKOPEO" inspect --no-tags "docker://$name" | jq -r .Digest)
+          digest=$(docker run --rm "quay.io/skopeo/stable:$SKOPEO_VERSION" inspect --no-tags "docker://$name" | jq -r .Digest)
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "base image: $name@$digest"
@@ -64,7 +65,7 @@ jobs:
 
           [ "$EVENT" = schedule ] || rebuild "triggered by $EVENT"
 
-          current=$(docker run --rm "$SKOPEO" inspect --no-tags "docker://$IMAGE:latest") \
+          current=$(docker run --rm "quay.io/skopeo/stable:$SKOPEO_VERSION" inspect --no-tags "docker://$IMAGE:latest") \
             || rebuild "$IMAGE:latest not found"
 
           built_from=$(echo "$current" | jq -r '.Labels["org.opencontainers.image.base.digest"] // ""')
