@@ -50,7 +50,7 @@
         "/^images/.+/Dockerfile$/"
       ],
       "matchStrings": [
-        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(\\s+registryUrl=(?<registryUrl>\\S+))?\\s*\\nARG\\s+BASE_IMAGE=(?<currentValue>[^@\\s]+)(@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)(\\s+registryUrl=(?<registryUrl>\\S+))?\\s*\\nARG\\s+BASE_IMAGE=(?:[^:@\\s]+/)*[^:@\\s]+:(?<currentValue>[^:@\\s]+)(@(?<currentDigest>sha256:[a-f0-9]{64}))?"
       ]
     }
   ],
