@@ -221,30 +221,6 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: agent-box-pod-logs
-  namespace: traefik
-rules:
-  - apiGroups: [""]
-    resources: [pods/log]
-    verbs: [get]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: agent-box-pod-logs
-  namespace: traefik
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: agent-box-pod-logs
-subjects:
-  - kind: ServiceAccount
-    name: agent-box
-    namespace: agent-box
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: agent-box-pod-logs
   namespace: kube-utils
 rules:
   - apiGroups: [""]

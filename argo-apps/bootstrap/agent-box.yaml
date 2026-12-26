@@ -27,8 +27,6 @@ spec:
       server: '*'
     - namespace: plex
       server: '*'
-    - namespace: traefik
-      server: '*'
     - namespace: kube-utils
       server: '*'
   sourceRepos:

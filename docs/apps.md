@@ -103,13 +103,13 @@ replica; the worker registers as `agent-box` and works in a clone of
   VolumeSnapshotLocations. No Secrets, ConfigMaps, `pods/exec` or cluster-wide
   `pods/log`. `pods/log` get is a Role in `velero`, `ai`, `dashy`,
   `external-dns`, `kubelet-csr-approver`, `cert-manager`, `minio`,
-  `nextcloud`, `plex`, `traefik` and `kube-utils` only. The bootstrap
+  `nextcloud`, `plex` and `kube-utils` only. The bootstrap
   AppProject lists those destinations and Role/RoleBinding; it is not
   Argo-synced, so apply `argo-apps/bootstrap/agent-box.yaml` when that
   whitelist changes. Applies, playbook runs and merges stay with a human.
 - Egress (CiliumNetworkPolicy `agent-box`): DNS for the listed names only,
-  Gitea and Harbor via Traefik, the API server, Ollama (POST `/api/chat`),
-  the Grok Build worker hosts, named homelab HTTPS hosts, and the public
+  Gitea, Harbor, `minio-local`, `bao` and `sso` via Traefik, the API server,
+  Ollama (POST `/api/chat`), the Grok Build worker hosts, and the public
   HTTPS whitelist in that policy. No ingress. This is not an
   exfiltration barrier: `toFQDNs` on S3 and CDN hostnames allows the resolved
   IPs, which other tenants' buckets share, and Gitea itself accepts pushes.

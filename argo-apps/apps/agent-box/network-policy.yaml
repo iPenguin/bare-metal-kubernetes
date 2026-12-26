@@ -1,13 +1,13 @@
 ---
 # No ingress (the worker dials out; probes come from the kubelet). Egress:
 # - cluster DNS, answering only the names below
-# - Gitea and Harbor through Traefik (8443)
+# - Gitea, Harbor, and the other named homelab HTTPS hosts through Traefik (8443)
 # - the Kubernetes API (read-only RBAC)
 # - Ollama in `ai`; its own policy limits this caller to POST /api/chat
 # - the Grok Build worker endpoints from the self-hosted worker docs
 #   (docs.grok.com/build/agents-window/cloud-agent/self-hosted). --connect-workspace
 #   is off, so cursor.blob.core.windows.net is not allowed.
-# - named homelab HTTPS and the public HTTPS whitelist below, both on 443.
+# - the public HTTPS whitelist below, on 443.
 #   The list lives in this file. Change it only by PR.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -101,9 +101,6 @@ spec:
         - matchName: downloads.cursor.com
         - matchName: agent-stores.s3.us-east-1.amazonaws.com
         - matchName: cloud-agent-artifacts.s3.us-east-1.amazonaws.com
-        - matchName: minio-local.clt.milco.casa
-        - matchName: bao.clt.milco.casa
-        - matchName: sso.clt.milco.casa
         - matchName: github.com
         - matchName: pypi.org
         - matchName: quay.io
