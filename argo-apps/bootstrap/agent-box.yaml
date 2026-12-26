@@ -9,6 +9,28 @@ spec:
   destinations:
     - namespace: agent-box
       server: '*'
+    - namespace: velero
+      server: '*'
+    - namespace: ai
+      server: '*'
+    - namespace: dashy
+      server: '*'
+    - namespace: external-dns
+      server: '*'
+    - namespace: kubelet-csr-approver
+      server: '*'
+    - namespace: cert-manager
+      server: '*'
+    - namespace: minio
+      server: '*'
+    - namespace: nextcloud
+      server: '*'
+    - namespace: plex
+      server: '*'
+    - namespace: traefik
+      server: '*'
+    - namespace: kube-utils
+      server: '*'
   sourceRepos:
     - https://github.com/ipenguin/bare-metal-kubernetes.git
   clusterResourceWhitelist:
@@ -32,3 +54,7 @@ spec:
       kind: CiliumNetworkPolicy
     - group: external-secrets.io
       kind: ExternalSecret
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding

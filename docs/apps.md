@@ -95,22 +95,29 @@ replica; the worker registers as `agent-box` and works in a clone of
 - Isolation: RuntimeClass `gvisor` (runsc), restricted PSS, non-root, read-only
   root filesystem, no capabilities. No SSH keys or vault password in the pod.
 - RBAC: ClusterRole `agent-box-read`, get/list/watch only, on pods, services,
-  endpointslices, events, PVCs, Deployments, StatefulSets, DaemonSets,
+  endpointslices, events, PVCs, nodes, Deployments, StatefulSets, DaemonSets,
   ReplicaSets, Jobs, CronJobs, Ingresses, NetworkPolicies,
-  CiliumNetworkPolicies, Argo CD Applications and ExternalSecrets. No Secrets,
-  ConfigMaps or `pods/log`; add them per namespace with a RoleBinding to a Role
-  when needed. Applies, playbook runs and merges stay with a human.
+  CiliumNetworkPolicies, CiliumClusterwideNetworkPolicies, Argo CD
+  Applications and ApplicationSets, ExternalSecrets, CRDs, and Velero
+  backups, schedules, restores, PodVolumeBackups, BackupStorageLocations and
+  VolumeSnapshotLocations. No Secrets, ConfigMaps, `pods/exec` or cluster-wide
+  `pods/log`. `pods/log` get is a Role in `velero`, `ai`, `dashy`,
+  `external-dns`, `kubelet-csr-approver`, `cert-manager`, `minio`,
+  `nextcloud`, `plex`, `traefik` and `kube-utils` only. The bootstrap
+  AppProject lists those destinations and Role/RoleBinding; it is not
+  Argo-synced, so apply `argo-apps/bootstrap/agent-box.yaml` when that
+  whitelist changes. Applies, playbook runs and merges stay with a human.
 - Egress (CiliumNetworkPolicy `agent-box`): DNS for the listed names only,
-  Gitea and Harbor via Traefik, the API server, Ollama (POST `/api/chat`) and
-  the Grok Build worker hosts. No chart repos, PyPI or GitHub: networked checks
-  (`validate_argo_apps.py`) run in pr-checks. No ingress. This is not an
+  Gitea and Harbor via Traefik, the API server, Ollama (POST `/api/chat`),
+  the Grok Build worker hosts, named homelab HTTPS hosts, and the public
+  HTTPS whitelist in that policy. No ingress. This is not an
   exfiltration barrier: `toFQDNs` on S3 and CDN hostnames allows the resolved
   IPs, which other tenants' buckets share, and Gitea itself accepts pushes.
 - Git: commits as `svc_agentbox <agentbox@milco.casa>`, SSH-signed
   (`gpg.format=ssh`). Gitea auth is a credential helper reading the mounted
   token. Ollama is `$OLLAMA_HOST`.
 - Image: `images/agent-box` (python slim, git, kubectl at `kubernetes_version`,
-  helm, kubeconform, the pr-checks lint tools, Grok Build CLI), built by
+  helm, kubeconform, shellcheck, the pr-checks lint tools, Grok Build CLI), built by
   `.gitea/workflows/agent-box.yaml` on `docker-build` on push to master. Each
   build pushes one new tag, `<cli version>-<yyyymmddHHMM>`, and prints its digest.
   The CLI has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its
