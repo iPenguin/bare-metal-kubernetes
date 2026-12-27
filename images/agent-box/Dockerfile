@@ -45,11 +45,11 @@ RUN set -eux; \
     rm -rf /tmp/*
 
 # Repo lint tools, same hashed lock as pr-checks; collections baked in so
-# ansible-lint runs offline.
-COPY requirements-ci.lock requirements.yml /tmp/
+# ansible-lint runs offline. The installer falls back to GitHub if Galaxy is down.
+COPY requirements-ci.lock requirements.yml scripts/install-ansible-collections.sh /tmp/
 RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements-ci.lock \
-    && ansible-galaxy collection install -r /tmp/requirements.yml -p /usr/share/ansible/collections \
-    && rm /tmp/requirements-ci.lock /tmp/requirements.yml
+    && /tmp/install-ansible-collections.sh -r /tmp/requirements.yml -p /usr/share/ansible/collections \
+    && rm /tmp/requirements-ci.lock /tmp/requirements.yml /tmp/install-ansible-collections.sh
 
 # Homelab bot tools (docs/bot-tools.md). /workspace is a PVC, so install to
 # /usr/local/bin and /opt/bot-tools, not $HOME. Skip scrape/RSS/PDF packages.

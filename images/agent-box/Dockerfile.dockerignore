@@ -2,6 +2,9 @@
 *
 !requirements-ci.lock
 !requirements.yml
+!scripts/
+scripts/*
+!scripts/install-ansible-collections.sh
 !hosts/
 hosts/*
 !hosts/group_vars/

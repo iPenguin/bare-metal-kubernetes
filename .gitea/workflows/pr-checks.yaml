@@ -57,7 +57,8 @@ jobs:
       - name: Install CI Python tools
         run: pip install --require-hashes -r requirements-ci.lock
       - name: Install collections
-        run: ansible-galaxy collection install -r requirements.yml
+        # Galaxy first; GitHub pins if galaxy.ansible.com is unavailable.
+        run: ./scripts/install-ansible-collections.sh -r requirements.yml
       - name: Dummy vault password
         run: printf 'ci\n' > "${ANSIBLE_VAULT_PASSWORD_FILE}"
       - name: Run pre-commit

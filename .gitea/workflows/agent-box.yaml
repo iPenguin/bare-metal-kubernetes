@@ -15,6 +15,7 @@ on:
       - images/agent-box/**
       - requirements-ci.lock
       - requirements.yml
+      - scripts/install-ansible-collections.sh
       - hosts/group_vars/all/versions.yaml
       - roles/bot_tools/files/extract.py
       - .gitea/workflows/agent-box.yaml
@@ -75,7 +76,7 @@ jobs:
           while IFS= read -r path; do
             [ -n "$path" ] || continue
             case "$path" in
-              images/agent-box/*|roles/bot_tools/files/extract.py|.gitea/workflows/agent-box.yaml|requirements-ci.lock|requirements.yml)
+              images/agent-box/*|roles/bot_tools/files/extract.py|.gitea/workflows/agent-box.yaml|requirements-ci.lock|requirements.yml|scripts/install-ansible-collections.sh)
                 always=1
                 ;;
               hosts/group_vars/all/versions.yaml)
