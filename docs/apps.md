@@ -156,6 +156,10 @@ that checkout.
   helm, kubeconform, shellcheck, the pr-checks lint tools, Grok Build CLI), built by
   `.gitea/workflows/agent-box.yaml` on `docker-build` on push to master. Each
   build pushes one new tag, `<cli version>-<yyyymmddHHMM>`, and prints its digest.
+  Pull requests that touch an image build it with rootless BuildKit
+  `v0.35.2-rootless` on `ubuntu-latest` (`.gitea/workflows/image-build.yaml`).
+  Those jobs do not log in to Harbor and do not push. The later isolation
+  path is CRI-O 1.37 `hostUsers: false`.
   The CLI has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its
   sha256 by hand from `https://cursor.com/install`, at least 48h after its
   release, and check the tarball hash from a second network (not the one that
@@ -334,7 +338,9 @@ configs, recipes, and prompts do not belong in this repo.
   - `gitea-actions-build` (`actions-build-values.yaml` on top of it): label
     `docker-build`, 1 slot, jobs get the socket. Only `ai-base` and `agent-box` use it, never
     on `pull_request`; `scripts/check-runner-labels.py` fails pr-checks
-    otherwise, and on any workflow here using `docker`. The
+    otherwise, and on any workflow here using `docker`. PR image builds use
+    rootless BuildKit on `ubuntu-latest` instead. The shared `docker` runner
+    is not used for unmerged branches. The
     token is repo-scoped to `homelab/bare-metal-kubernetes`. Mint it in the
     repo's Settings > Actions > Runners and store it in OpenBao at
     `kv/apps/gitea/gitea-runner-build-token`, key `token`.

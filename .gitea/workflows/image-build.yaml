@@ -1,0 +1,65 @@
+# PR image builds. Rootless BuildKit on the default runner. No Harbor login and no push.
+# Master pushes still publish from docker-build (agent-box.yaml, ai-base.yaml).
+---
+name: image-build
+
+on:
+  pull_request:
+    paths:
+      - images/**
+      - requirements-ci.lock
+      - requirements.yml
+      - scripts/install-ansible-collections.sh
+      - hosts/group_vars/all/versions.yaml
+      - roles/bot_tools/files/extract.py
+      - .gitea/workflows/image-build.yaml
+
+permissions:
+  contents: read
+
+env:
+  # renovate: datasource=github-releases depName=helm/helm
+  HELM_VERSION: 3.22.1
+  HELM_SHA256: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea  # pragma: allowlist secret
+  # renovate: datasource=github-releases depName=yannh/kubeconform
+  KUBECONFORM_VERSION: 0.8.0
+  KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  # pragma: allowlist secret
+  CURSOR_AGENT_VERSION: 2026.12.04-3564be9
+  CURSOR_AGENT_SHA256: 49a6a2d2c1aa87ad1156d1e639bdefc679c698e90191f7ef591803824063bc68  # pragma: allowlist secret
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      # renovate: datasource=docker depName=docker.io/moby/buildkit
+      image: docker.io/moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
+      options: --user 1000:1000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build images
+        env:
+          BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
+        run: |
+          set -euo pipefail
+          kubectl_version=$(sed -n 's/^kubernetes_version: *//p' hosts/group_vars/all/versions.yaml)
+          test -n "$kubectl_version"
+          buildctl-daemonless.sh build \
+            --frontend dockerfile.v0 \
+            --local context=. \
+            --local dockerfile=. \
+            --opt filename=images/agent-box/Dockerfile \
+            --opt "build-arg:KUBECTL_VERSION=$kubectl_version" \
+            --opt "build-arg:HELM_VERSION=$HELM_VERSION" \
+            --opt "build-arg:HELM_SHA256=$HELM_SHA256" \
+            --opt "build-arg:KUBECONFORM_VERSION=$KUBECONFORM_VERSION" \
+            --opt "build-arg:KUBECONFORM_SHA256=$KUBECONFORM_SHA256" \
+            --opt "build-arg:CURSOR_AGENT_VERSION=$CURSOR_AGENT_VERSION" \
+            --opt "build-arg:CURSOR_AGENT_SHA256=$CURSOR_AGENT_SHA256"
+          buildctl-daemonless.sh build \
+            --frontend dockerfile.v0 \
+            --local context=images/ai-base \
+            --local dockerfile=images/ai-base \
+            --opt filename=Dockerfile
