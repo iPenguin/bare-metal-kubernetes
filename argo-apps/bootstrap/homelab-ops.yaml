@@ -9,19 +9,12 @@ spec:
   destinations:
     - namespace: homelab-ops
       server: '*'
+    # velero stays so the app can install the Velero Role there.
     - namespace: velero
       server: '*'
     - namespace: ai
       server: '*'
     - namespace: dashy
-      server: '*'
-    - namespace: external-dns
-      server: '*'
-    - namespace: kubelet-csr-approver
-      server: '*'
-    - namespace: cert-manager
-      server: '*'
-    - namespace: minio
       server: '*'
     - namespace: nextcloud
       server: '*'

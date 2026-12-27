@@ -1,8 +1,9 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Push the verified Gitea master commit to GitHub master. No force push.
-set -euo pipefail
+# A plain git push already refuses a non-fast-forward update.
+set -eu
 
-if [ "${GITHUB_REF:-}" != "refs/heads/master" ]; then
+if [ "${GITHUB_REF:-}" != "refs/heads/main" ]; then
   echo "refusing ref ${GITHUB_REF:-}" >&2
   exit 1
 fi
@@ -47,5 +48,5 @@ github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAA
 github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
 EOF
 GIT_SSH_COMMAND="ssh -i $workdir/ssh/id -o IdentitiesOnly=yes -o UserKnownHostsFile=$workdir/ssh/known_hosts -o StrictHostKeyChecking=yes" \
-  git push --ff-only git@github.com:ipenguin/bare-metal-kubernetes.git HEAD:refs/heads/master
+  git push git@github.com:ipenguin/bare-metal-kubernetes.git HEAD:refs/heads/master
 echo "pushed $sha"

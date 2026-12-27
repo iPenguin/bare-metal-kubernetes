@@ -19,6 +19,7 @@ spec:
     spec:
       serviceAccountName: homelab-ops-runner
       automountServiceAccountToken: true
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

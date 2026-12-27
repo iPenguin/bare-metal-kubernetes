@@ -12,8 +12,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 NAMESPACES = frozenset({
-    "velero", "ai", "dashy", "external-dns", "kubelet-csr-approver",
-    "cert-manager", "minio", "nextcloud", "plex", "kube-utils",
+    "ai", "dashy", "nextcloud", "plex", "kube-utils",
 })
 KINDS = {
     "deployment": "deployments",

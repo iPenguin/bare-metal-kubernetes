@@ -92,22 +92,32 @@ Manual `workflow_dispatch` jobs on runner label `homelab-ops`, namespace
 Egress is DNS, Gitea via Traefik, the API server, and GitHub SSH only.
 The runner ServiceAccount can mint a 10-minute token for `homelab-ops-restart`
 or `homelab-ops-velero`. Restart is `get`/`patch` on Deployments, StatefulSets
-and DaemonSets in `velero`, `ai`, `dashy`, `external-dns`,
-`kubelet-csr-approver`, `cert-manager`, `minio`, `nextcloud`, `plex` and
-`kube-utils`. Velero access is Backup `get`/`list`/`create` and
+and DaemonSets in `ai`, `dashy`, `nextcloud`, `plex` and `kube-utils` only.
+Velero access is Backup `get`/`list`/`create` and
 BackupStorageLocation/Schedule `get`/`list` in `velero` only.
-Workflows run only on `master` and only when `bmilco` starts them.
+The AppProject still lists `velero` so that Role can be applied there.
+Workflows run only on `homelab/homelab-ops` `main`, and only when `bmilco`
+starts them.
 The AppProject is bootstrap: apply `argo-apps/bootstrap/homelab-ops.yaml`
 before the appset can sync.
 
+Create `homelab/homelab-ops` before the runner starts. Only `bmilco` has
+write. No bots and no teams. Protect `main` and require signed commits.
+The runner registration token, Actions secret `GITHUB_DEPLOY_KEY`, and the
+three workflows live only in that repo. They must not be stored on
+`bare-metal-kubernetes`. Reference templates are in
+`argo-apps/apps/homelab-ops/example-workflows/`.
+
 One-time setup, not in git:
-- Create repo `homelab/homelab-ops` if the workflows move there later. Until
-  then the runner token is repo-scoped to `bare-metal-kubernetes`.
-- Mint that runner token and store it in OpenBao
+- Create `homelab/homelab-ops` with the access rules above, then copy the
+  three templates into `.gitea/workflows/` in that repo.
+- Mint a runner token scoped to `homelab/homelab-ops` and store it in OpenBao
   `kv/apps/homelab-ops/gitea-runner-token`, key `token`.
 - Add a GitHub deploy key with write on `bare-metal-kubernetes` and store the
-  private key as Actions secret `GITHUB_DEPLOY_KEY`.
-- Only `bmilco` should have write on the repo that holds these workflows.
+  private key as Actions secret `GITHUB_DEPLOY_KEY` in `homelab/homelab-ops`.
+- On pod start, confirm `docker.gitea.com/runner:3.5.0` has `git`, `ssh`,
+  `python3`, and `/bin/sh`. `sync-github.sh` is POSIX `sh` and does not need
+  `bash`.
 
 ## Agent box
 

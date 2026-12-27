@@ -1,3 +1,4 @@
+# Reference template for homelab/homelab-ops. Do not copy into bare-metal-kubernetes.
 # Manual Velero backup or status check.
 ---
 name: homelab-ops-velero
@@ -20,7 +21,7 @@ permissions:
 
 jobs:
   velero:
-    if: github.ref == 'refs/heads/master' && github.actor == 'bmilco'
+    if: github.ref == 'refs/heads/main' && github.actor == 'bmilco'
     runs-on: homelab-ops
     timeout-minutes: 10
     steps:
@@ -29,7 +30,7 @@ jobs:
           ACTION: ${{ inputs.action }}
           NAME: ${{ inputs.name }}
         run: |
-          set -euo pipefail
+          set -eu
           token_file=$(mktemp)
           trap 'rm -f "$token_file"' EXIT
           python3 - "$token_file" <<'PY'
