@@ -235,6 +235,13 @@ def same_protection(current: dict[str, Any], desired: dict[str, Any]) -> bool:
     return True
 
 
+def owners_only(rule: dict[str, Any]) -> dict[str, Any]:
+    initial = dict(rule)
+    for key in ("approvals_whitelist_teams", "merge_whitelist_teams", "push_whitelist_teams"):
+        initial[key] = [team for team in rule.get(key) or [] if team == "Owners"]
+    return initial
+
+
 def named_teams(rule: dict[str, Any]) -> list[str]:
     names: list[str] = []
     for key in ("approvals_whitelist_teams", "merge_whitelist_teams", "push_whitelist_teams"):
@@ -371,15 +378,20 @@ def main() -> int:
             "enable_status_check": False,
             "status_check_contexts": [],
         }
+        if not exists:
+            changes.append(f"create protection {args.branch} with Owners only")
         for desired in (desired_rule, renovate_rule):
             found = rule_for(current_rules, desired["rule_name"])
-            needed = [team for team in named_teams(desired) if team in teams and team not in current_teams]
-            for team in needed:
-                changes.append(f"ensure team {team} before protection {desired['rule_name']}")
-            if found is None:
+            if exists:
+                needed = [team for team in named_teams(desired) if team in teams and team not in current_teams]
+                for team in needed:
+                    changes.append(f"ensure team {team} before protection {desired['rule_name']}")
+            if found is None and (exists or desired["rule_name"] != args.branch):
                 changes.append(f"create protection {desired['rule_name']}")
-            elif not same_protection(found, desired):
+            elif found is not None and not same_protection(found, desired):
                 changes.append(f"update protection {desired['rule_name']}")
+            elif not exists and desired["rule_name"] == args.branch:
+                changes.append(f"update protection {desired['rule_name']} after teams")
         for team in teams:
             if team not in current_teams:
                 changes.append(f"add team {team}")
@@ -412,14 +424,15 @@ def main() -> int:
                 for team in names:
                     if team in present:
                         continue
+                    added.append(team)
                     status, _ = client.request("PUT", f"/repos/{args.org}/{args.repo}/teams/{urllib.parse.quote(team)}")
                     if status not in (200, 204):
                         raise SetupError(f"add team {team} failed: HTTP {status}")
-                    added.append(team)
 
-            def save_rule(desired: dict[str, Any]) -> None:
+            def save_rule(desired: dict[str, Any], add_missing_teams: bool) -> None:
                 # Gitea 28.4.0 drops whitelist teams that do not yet have repo access.
-                ensure_teams([team for team in named_teams(desired) if team in teams])
+                if add_missing_teams:
+                    ensure_teams([team for team in named_teams(desired) if team in teams])
                 current_rules = pages(client, f"/repos/{args.org}/{args.repo}/branch_protections")
                 found = rule_for(current_rules, desired["rule_name"])
                 if found is None:
@@ -438,12 +451,23 @@ def main() -> int:
                 if saved is None or not same_protection(saved, desired):
                     raise SetupError(f"protection {desired['rule_name']} was not saved as requested")
 
-            save_rule(desired_rule)
-            save_rule(renovate_rule)
-            ensure_teams(teams)
-        except SetupError:
+            if exists:
+                save_rule(desired_rule, True)
+                save_rule(renovate_rule, True)
+                ensure_teams(teams)
+            else:
+                save_rule(owners_only(desired_rule), False)
+                ensure_teams(teams)
+                save_rule(desired_rule, False)
+                save_rule(renovate_rule, False)
+        except BaseException:
             for team in reversed(added):
-                client.request("DELETE", f"/repos/{args.org}/{args.repo}/teams/{urllib.parse.quote(team)}")
+                try:
+                    status, _ = client.request("DELETE", f"/repos/{args.org}/{args.repo}/teams/{urllib.parse.quote(team)}")
+                except BaseException:
+                    status = 0
+                if status not in (200, 204):
+                    print(f"could not remove team {team}", file=sys.stderr)
             raise
         print("updated")
         return 0

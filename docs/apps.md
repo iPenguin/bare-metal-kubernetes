@@ -94,7 +94,9 @@ New repos use `main`, allow merge, squash, and rebase, delete the branch
 after merge, and require one approval plus signed commits. Direct pushes
 to `main` are off. Teams added by default are Bots, Renovate, and
 AgentBox. Owners already has every repo. Approvers and Fixup are not
-added. `renovate/**` accepts pushes only from Renovate. A new repo has
+added. On a new repo, `main` is protected with Owners first. Teams are
+added after that, then the rule is updated to its final form. If the run
+fails, teams added by that run are removed. `renovate/**` accepts pushes only from Renovate. A new repo has
 no required checks. After adding a pull-request workflow, rerun with
 `-e gitea_update=true`. Check names use the Gitea form
 `workflow / job (pull_request)`. Deploy keys are not copied. The

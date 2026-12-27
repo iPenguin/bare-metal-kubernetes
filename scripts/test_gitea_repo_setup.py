@@ -132,6 +132,7 @@ class MockGitea(BaseHTTPRequestHandler):
             repo = path.split("/")[3]
             if self.state.get("fail_protection"):
                 return self._send(500, {"message": "protection failed"})
+            self.state.setdefault("protection_posts", []).append(body)
             self.state["protections"].setdefault(repo, []).append(self._visible_rule(repo, body))
             return self._send(201, body)
         if path.startswith("/admin/users/") and path.endswith("/keys"):
@@ -147,6 +148,8 @@ class MockGitea(BaseHTTPRequestHandler):
             repo = path.split("/")[3]
             self.state["repos"][repo].update(body)
             return self._send(200, self.state["repos"][repo])
+        if self.state.get("fail_patch") and "/branch_protections/" in path:
+            return self._send(500, {"message": "patch failed"})
         if "/branch_protections/" in path:
             repo = path.split("/")[3]
             name = path.rsplit("/", 1)[-1]
@@ -195,7 +198,7 @@ def reference_rule(**overrides):
         "block_on_rejected_reviews": True,
         "block_on_outdated_branch": False,
         "enable_merge_whitelist": True,
-        "merge_whitelist_teams": ["Owners"],
+        "merge_whitelist_teams": ["Owners", "Renovate"],
         "merge_whitelist_usernames": ["bmilco"],
         "enable_status_check": True,
         "status_check_contexts": ["pr-checks / *"],
@@ -222,11 +225,13 @@ class GiteaRepoSetupTests(unittest.TestCase):
             ],
             "members": {
                 1: [{"login": "bmilco"}],
+                4: [{"login": "svc_renovate"}],
                 5: [{"login": "svc_approver"}],
             },
             "keys": {
                 "bmilco": [{"title": "brian", "key": "ssh-ed25519 AAAA-bmilco", "fingerprint": "SHA256:bmilco"}],
                 "svc_approver": [{"title": "approver", "key": "ssh-ed25519 AAAA-approver", "fingerprint": "SHA256:approver"}],
+                "svc_renovate": [{"title": "renovate", "key": "ssh-ed25519 AAAA-renovate", "fingerprint": "SHA256:renovate"}],
             },
             "repos": {},
             "repo_teams": {},
@@ -278,18 +283,22 @@ class GiteaRepoSetupTests(unittest.TestCase):
         self.assertTrue(repo["allow_squash_merge"])
         self.assertTrue(repo["allow_rebase"])
         self.assertTrue(repo["default_delete_branch_after_merge"])
-        self.assertEqual(self.state["repo_teams"]["new-repo"], ["Owners", "Renovate", "Bots", "AgentBox"])
+        self.assertEqual(self.state["repo_teams"]["new-repo"], ["Owners", "Bots", "Renovate", "AgentBox"])
         rules = {rule["rule_name"]: rule for rule in self.state["protections"]["new-repo"]}
         self.assertFalse(rules["main"]["enable_push"])
         self.assertTrue(rules["main"]["require_signed_commits"])
         self.assertEqual(rules["main"]["required_approvals"], 1)
         self.assertEqual(rules["main"]["approvals_whitelist_teams"], ["Owners"])
+        self.assertEqual(rules["main"]["merge_whitelist_teams"], ["Owners", "Renovate"])
         self.assertFalse(rules["main"]["enable_status_check"])
         self.assertEqual(rules["renovate/**"]["push_whitelist_teams"], ["Renovate"])
         methods = [call[0] + " " + call[1] for call in self.writes()]
         protect_at = next(i for i, item in enumerate(methods) if item.startswith("POST ") and item.endswith("/branch_protections"))
+        renovate_at = next(i for i, item in enumerate(methods) if item.endswith("/teams/Renovate"))
         bots_at = next(i for i, item in enumerate(methods) if item.endswith("/teams/Bots"))
+        self.assertLess(protect_at, renovate_at)
         self.assertLess(protect_at, bots_at)
+        self.assertEqual(self.state["protection_posts"][0]["merge_whitelist_teams"], ["Owners"])
         refused = self.run_setup()
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("already exists", refused.stderr)
@@ -351,6 +360,23 @@ class GiteaRepoSetupTests(unittest.TestCase):
         rule = next(rule for rule in self.state["protections"]["new-repo"] if rule["rule_name"] == "main")
         self.assertTrue(rule["enable_status_check"])
         self.assertEqual(rule["status_check_contexts"], ["ci / test (pull_request)"])
+
+    def test_renovate_merge_whitelist_does_not_precede_main_protection(self):
+        proc = self.run_setup()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        methods = [call[0] + " " + call[1] for call in self.writes()]
+        protect_at = next(i for i, item in enumerate(methods) if item.startswith("POST ") and item.endswith("/branch_protections"))
+        renovate_at = next(i for i, item in enumerate(methods) if item.endswith("/teams/Renovate"))
+        self.assertLess(protect_at, renovate_at)
+        self.state["fail_patch"] = True
+        self.state["repos"].clear()
+        self.state["repo_teams"].clear()
+        self.state["protections"].clear()
+        self.state["calls"].clear()
+        self.state["protection_posts"] = []
+        failed = self.run_setup(repo="other-repo")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(self.state["repo_teams"].get("other-repo"), ["Owners"])
 
     def test_protection_failure_removes_teams_added_this_run(self):
         self.state["fail_protection"] = True
