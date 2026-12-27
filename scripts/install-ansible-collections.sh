@@ -31,7 +31,7 @@ fi
 
 echo "warning: ansible-galaxy collection install from Galaxy failed; falling back to GitHub pins from ${req_file}" >&2
 
-mapfile -t collections < <(python3 - "$req_file" <<'PY'
+parsed="$(python3 - "$req_file" <<'PY'
 import sys
 import yaml
 
@@ -51,25 +51,44 @@ for item in items:
         raise SystemExit(f"{path}: collection entry needs name and version: {item!r}")
     print(f"{name}\t{version}")
 PY
-)
+)"
+mapfile -t collections <<< "$parsed"
+[ "${#collections[@]}" -gt 0 ] || { echo "No collections found in ${req_file}" >&2; exit 1; }
 
 github_spec() {
-  local name=$1 version=$2 tag
-  case "$name" in
-    ansible.posix) echo "https://github.com/ansible-collections/ansible.posix.git,${version}" ;;
-    community.general) echo "https://github.com/ansible-collections/community.general.git,${version}" ;;
-    kubernetes.core) echo "https://github.com/ansible-collections/kubernetes.core.git,${version}" ;;
-    community.hashi_vault) echo "https://github.com/ansible-collections/community.hashi_vault.git,${version}" ;;
-    middleware_automation.keycloak) echo "https://github.com/ansible-middleware/keycloak.git,${version}" ;;
-    nn708.openwrt)
-      tag=${version#v}
-      echo "https://github.com/nn708/ansible-openwrt.git,v${tag}"
+  local name=$1 version=$2 key repo sha
+  key="${name}:${version}"
+  case "$key" in
+    ansible.posix:2.2.2)
+      repo=https://github.com/ansible-collections/ansible.posix.git
+      sha=e98d9a0756458be1ac710988498000973889075c
+      ;;
+    community.general:14.0.1)
+      repo=https://github.com/ansible-collections/community.general.git
+      sha=bfe334c57c3962b6660bfdad1b589cc04223e58a
+      ;;
+    kubernetes.core:6.6.1)
+      repo=https://github.com/ansible-collections/kubernetes.core.git
+      sha=0eb85c918f08bb1fa3419b3681a27944b9a28768
+      ;;
+    community.hashi_vault:7.1.0)
+      repo=https://github.com/ansible-collections/community.hashi_vault.git
+      sha=1b1698a6e065d88663c8cd460bdb1998aca00aeb
+      ;;
+    middleware_automation.keycloak:3.1.3)
+      repo=https://github.com/ansible-middleware/keycloak.git
+      sha=e3ca25365a672156d917349f4dd3b762e106a002
+      ;;
+    nn708.openwrt:0.4.1)
+      repo=https://github.com/nn708/ansible-openwrt.git
+      sha=aae1febe39543b0e40afad2a07026ae41fed74c4
       ;;
     *)
-      echo "install-ansible-collections.sh: unmapped collection: ${name}" >&2
+      echo "install-ansible-collections.sh: no pinned commit for ${key}" >&2
       return 1
       ;;
   esac
+  echo "${repo},${sha}"
 }
 
 # Validate every requirements.yml name before installing anything from GitHub.
@@ -84,13 +103,15 @@ for entry in "${collections[@]}"; do
 done
 
 install_git() {
-  # ansible-galaxy treats a bare https URL as a tarball download. git+ makes it clone the tag.
+  # ansible-galaxy treats a bare https URL as a tarball download. git+ clones the commit.
   ansible-galaxy collection install --no-deps "git+$1" "${path_args[@]}"
 }
 
 # Transitive dependencies that Galaxy would normally resolve.
-install_git "https://github.com/ansible-collections/community.library_inventory_filtering.git,1.1.5"
-install_git "https://github.com/ansible-middleware/common.git,2.0.0"
+# community.library_inventory_filtering_v1 1.1.5
+install_git "https://github.com/ansible-collections/community.library_inventory_filtering.git,5f70dd8678885157cb186e8b64382a30cab3e12f"
+# middleware_automation.common 2.0.0
+install_git "https://github.com/ansible-middleware/common.git,889fc4a79ba8203bb06206095171ee253ffd3bf0"
 
 for spec in "${specs[@]}"; do
   install_git "$spec"

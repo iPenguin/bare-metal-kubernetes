@@ -59,14 +59,14 @@ exit 0
         self.assertEqual(
             calls[1:],
             [
-                "collection install --no-deps git+https://github.com/ansible-collections/community.library_inventory_filtering.git,1.1.5 -p /tmp/collections",
-                "collection install --no-deps git+https://github.com/ansible-middleware/common.git,2.0.0 -p /tmp/collections",
-                "collection install --no-deps git+https://github.com/ansible-collections/ansible.posix.git,2.2.2 -p /tmp/collections",
-                "collection install --no-deps git+https://github.com/ansible-collections/community.general.git,14.0.1 -p /tmp/collections",
-                "collection install --no-deps git+https://github.com/ansible-collections/kubernetes.core.git,6.6.1 -p /tmp/collections",
-                "collection install --no-deps git+https://github.com/nn708/ansible-openwrt.git,v0.4.1 -p /tmp/collections",
-                "collection install --no-deps git+https://github.com/ansible-collections/community.hashi_vault.git,7.1.0 -p /tmp/collections",
-                "collection install --no-deps git+https://github.com/ansible-middleware/keycloak.git,3.1.3 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-collections/community.library_inventory_filtering.git,5f70dd8678885157cb186e8b64382a30cab3e12f -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-middleware/common.git,889fc4a79ba8203bb06206095171ee253ffd3bf0 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-collections/ansible.posix.git,e98d9a0756458be1ac710988498000973889075c -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-collections/community.general.git,bfe334c57c3962b6660bfdad1b589cc04223e58a -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-collections/kubernetes.core.git,0eb85c918f08bb1fa3419b3681a27944b9a28768 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/nn708/ansible-openwrt.git,aae1febe39543b0e40afad2a07026ae41fed74c4 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-collections/community.hashi_vault.git,1b1698a6e065d88663c8cd460bdb1998aca00aeb -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-middleware/keycloak.git,e3ca25365a672156d917349f4dd3b762e106a002 -p /tmp/collections",
             ],
         )
 
@@ -80,7 +80,32 @@ exit 1
             req.write_text("collections:\n  - name: example.unknown\n    version: 1.0.0\n")
             proc, calls = self.run_script(stub, req)
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("unmapped collection: example.unknown", proc.stderr)
+        self.assertIn("no pinned commit for example.unknown:1.0.0", proc.stderr)
+        self.assertEqual(len(calls), 1)
+
+    def test_unpinned_version_fails(self):
+        stub = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$GALAXY_LOG"
+exit 1
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            req = Path(tmp) / "requirements.yml"
+            req.write_text("collections:\n  - name: ansible.posix\n    version: 9.9.9\n")
+            proc, calls = self.run_script(stub, req)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("no pinned commit for ansible.posix:9.9.9", proc.stderr)
+        self.assertEqual(len(calls), 1)
+
+    def test_python_parse_failure_aborts(self):
+        stub = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$GALAXY_LOG"
+exit 1
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            req = Path(tmp) / "requirements.yml"
+            req.write_text("collections: [\n")
+            proc, calls = self.run_script(stub, req)
+        self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(len(calls), 1)
 
 
