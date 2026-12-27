@@ -158,8 +158,11 @@ that checkout.
   build pushes one new tag, `<cli version>-<yyyymmddHHMM>`, and prints its digest.
   Pull requests that touch an image build it with rootless BuildKit
   `v0.35.2-rootless` on `ubuntu-latest` (`.gitea/workflows/image-build.yaml`).
-  Those jobs do not log in to Harbor and do not push. The later isolation
-  path is CRI-O 1.37 `hostUsers: false`.
+  Those jobs do not log in to Harbor and do not push. The job container
+  uses the pinned ubuntu-24.04 runner image with seccomp and AppArmor
+  unconfined so BuildKit can create a user namespace. It stays
+  unprivileged and has no Docker socket. The later isolation path is
+  CRI-O 1.37 `hostUsers: false`.
   The CLI has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its
   sha256 by hand from `https://cursor.com/install`, at least 48h after its
   release, and check the tarball hash from a second network (not the one that

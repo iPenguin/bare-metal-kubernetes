@@ -39,6 +39,12 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Same runner image as ubuntu-24.04. Seccomp and AppArmor stay off so
+    # rootless BuildKit can create a user namespace. The job is still
+    # unprivileged and has no Docker socket.
+    container:
+      image: docker.gitea.com/runner-images:ubuntu-24.04@sha256:ad6cef290707552be4a2eefb9240b5f470353d906e529f6b28d7626ab8a6bee3
+      options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
