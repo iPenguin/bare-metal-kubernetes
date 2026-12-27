@@ -378,6 +378,33 @@ class GiteaRepoSetupTests(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0)
         self.assertEqual(self.state["repo_teams"].get("other-repo"), ["Owners"])
 
+    def test_update_protects_main_before_teams_when_default_rule_is_missing(self):
+        self.state["repos"]["new-repo"] = {
+            "name": "new-repo",
+            "private": True,
+            "default_branch": "main",
+            "allow_merge_commits": True,
+            "allow_squash_merge": True,
+            "allow_rebase": True,
+            "allow_rebase_explicit": True,
+            "default_merge_style": "merge",
+            "default_delete_branch_after_merge": True,
+            "default_allow_maintainer_edit": False,
+            "has_actions": True,
+            "has_pull_requests": True,
+        }
+        self.state["repo_teams"]["new-repo"] = ["Owners"]
+        self.state["protections"]["new-repo"] = []
+        proc = self.run_setup("--update", "true")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        methods = [call[0] + " " + call[1] for call in self.writes()]
+        protect_at = next(i for i, item in enumerate(methods) if item.startswith("POST ") and item.endswith("/branch_protections"))
+        renovate_at = next(i for i, item in enumerate(methods) if item.endswith("/teams/Renovate"))
+        self.assertLess(protect_at, renovate_at)
+        self.assertEqual(self.state["protection_posts"][0]["merge_whitelist_teams"], ["Owners"])
+        rule = next(rule for rule in self.state["protections"]["new-repo"] if rule["rule_name"] == "main")
+        self.assertEqual(rule["merge_whitelist_teams"], ["Owners", "Renovate"])
+
     def test_protection_failure_removes_teams_added_this_run(self):
         self.state["fail_protection"] = True
         proc = self.run_setup()

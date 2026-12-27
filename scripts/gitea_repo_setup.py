@@ -378,19 +378,20 @@ def main() -> int:
             "enable_status_check": False,
             "status_check_contexts": [],
         }
-        if not exists:
+        protect_first = (not exists) or rule_for(current_rules, args.branch) is None
+        if protect_first:
             changes.append(f"create protection {args.branch} with Owners only")
         for desired in (desired_rule, renovate_rule):
             found = rule_for(current_rules, desired["rule_name"])
-            if exists:
+            if not protect_first:
                 needed = [team for team in named_teams(desired) if team in teams and team not in current_teams]
                 for team in needed:
                     changes.append(f"ensure team {team} before protection {desired['rule_name']}")
-            if found is None and (exists or desired["rule_name"] != args.branch):
+            if found is None and (not protect_first or desired["rule_name"] != args.branch):
                 changes.append(f"create protection {desired['rule_name']}")
             elif found is not None and not same_protection(found, desired):
                 changes.append(f"update protection {desired['rule_name']}")
-            elif not exists and desired["rule_name"] == args.branch:
+            elif protect_first and desired["rule_name"] == args.branch:
                 changes.append(f"update protection {desired['rule_name']} after teams")
         for team in teams:
             if team not in current_teams:
@@ -451,15 +452,15 @@ def main() -> int:
                 if saved is None or not same_protection(saved, desired):
                     raise SetupError(f"protection {desired['rule_name']} was not saved as requested")
 
-            if exists:
-                save_rule(desired_rule, True)
-                save_rule(renovate_rule, True)
-                ensure_teams(teams)
-            else:
+            if protect_first:
                 save_rule(owners_only(desired_rule), False)
                 ensure_teams(teams)
                 save_rule(desired_rule, False)
                 save_rule(renovate_rule, False)
+            else:
+                save_rule(desired_rule, True)
+                save_rule(renovate_rule, True)
+                ensure_teams(teams)
         except BaseException:
             for team in reversed(added):
                 try:
