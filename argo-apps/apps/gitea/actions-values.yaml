@@ -87,6 +87,10 @@ statefulset:
         # "-": the runner uses dind, but job and service containers don't get its socket.
         docker_host: "-"
         privileged: false
+        # Runner-level only. Workflow container.options cannot set these while
+        # privileged is false. Rootless BuildKit needs a user namespace; jobs
+        # stay unprivileged and still have no Docker socket.
+        options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
         valid_volumes: []
         force_pull: true
 

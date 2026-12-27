@@ -158,10 +158,9 @@ that checkout.
   build pushes one new tag, `<cli version>-<yyyymmddHHMM>`, and prints its digest.
   Pull requests that touch an image build it with rootless BuildKit
   `v0.35.2-rootless` on `ubuntu-latest` (`.gitea/workflows/image-build.yaml`).
-  Those jobs do not log in to Harbor and do not push. The job container
-  uses the pinned ubuntu-24.04 runner image with seccomp and AppArmor
-  unconfined so BuildKit can create a user namespace. It stays
-  unprivileged and has no Docker socket. The later isolation path is
+  Those jobs do not log in to Harbor and do not push. The default runner
+  allows the user namespace those builds need, and the job stays
+  unprivileged with no Docker socket. The later isolation path is
   CRI-O 1.37 `hostUsers: false`.
   The CLI has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its
   sha256 by hand from `https://cursor.com/install`, at least 48h after its
@@ -335,7 +334,10 @@ configs, recipes, and prompts do not belong in this repo.
   when one is out.
   - `gitea-actions` (`actions-values.yaml`): global token, labels `ubuntu-*`,
     4 slots. It runs PR jobs, so jobs get no Docker socket (`docker_host: "-"`)
-    and can't use `docker build` or `docker run`. The token is OpenBao
+    and can't use `docker build` or `docker run`. Runner config sets
+    seccomp, AppArmor, and system paths unconfined so rootless BuildKit can
+    create a user namespace. Jobs stay unprivileged. Workflow
+    `container.options` cannot set those flags. The token is OpenBao
     `kv/apps/gitea/gitea-runner-token`, key `token` (ExternalSecret
     `gitea-runner-token`).
   - `gitea-actions-build` (`actions-build-values.yaml` on top of it): label
