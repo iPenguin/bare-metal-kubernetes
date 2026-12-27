@@ -50,6 +50,10 @@ spec:
               if [ ! -d /workspace/bare-metal-kubernetes/.git ]; then
                 git clone https://git.clt.milco.casa/homelab/bare-metal-kubernetes.git /workspace/bare-metal-kubernetes
               fi
+              # Second checkout beside the worker dir. Write access is Gitea-side.
+              if [ ! -d /workspace/external-dns-openwrt-webhook/.git ]; then
+                git clone https://git.clt.milco.casa/homelab/external-dns-openwrt-webhook.git /workspace/external-dns-openwrt-webhook
+              fi
           env:
             - name: HOME
               value: /workspace/agent-home

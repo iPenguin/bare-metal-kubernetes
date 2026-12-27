@@ -91,6 +91,8 @@ A Grok Build worker (`cursor-agent worker start`, My Machines) in namespace
 `agent-box`, so agents can work on this repo without a laptop. One StatefulSet
 replica; the worker registers as `agent-box` and works in a clone of
 `homelab/bare-metal-kubernetes` on a 20Gi `ceph-block` PVC (`/workspace`).
+The init container also clones `homelab/external-dns-openwrt-webhook` beside
+that checkout.
 
 - Isolation: RuntimeClass `gvisor` (runsc), restricted PSS, non-root, read-only
   root filesystem, no capabilities. No SSH keys or vault password in the pod.
@@ -138,17 +140,20 @@ immutability and the scoped robot are mandatory before `replicas: 1` and
 must be confirmed in the Harbor UI.
 
 - Gitea: local Bot user `svc_agentbox`, email `agentbox@milco.casa` (not in
-  lldap), alone in its own team with write on `bare-metal-kubernetes` only (not
-  Bots, which has write on other repos). Add the signing key's public half to it as an SSH key and verify it;
-  Gitea shows commit signatures as verified only after that verification.
-  Mint a token scoped `write:repository` and `write:issue`, with an expiry
-  (90 days or less).
+  lldap), alone in its own team with write on `bare-metal-kubernetes` and
+  `external-dns-openwrt-webhook` only (not Bots, which has write on other
+  repos). `renovate` and `footlamp` stay read-only. Branch write only: no
+  merge and no protection changes. Add the signing key's public half to it as
+  an SSH key and verify it; Gitea shows commit signatures as verified only
+  after that verification. Mint a token scoped `write:repository` and
+  `write:issue`, with an expiry (90 days or less).
 - `renovate/**` push protection (read 2026-12-06, America/New_York): the rule
   has push-whitelist on, and the whitelist is team Renovate only.
   `svc_agentbox` is not on it, so it cannot push to `renovate/**`. Re-check
   if that rule changes.
-- Gitea branch protection (Owners-only push) on master of
-  `external-dns-openwrt-webhook` and `footlamp`, which Bots can still push to.
+- Gitea branch protection on `main` of `external-dns-openwrt-webhook` and
+  `renovate`, and on `master` of `footlamp`. Confirm `main` protection before
+  granting `svc_agentbox` write on `external-dns-openwrt-webhook`.
 - Harbor (confirm in the UI before `replicas: 1`):
   - Tag immutability on `homelab/agent-box` (all tags) and on
     `homelab/ai-base` for dated tags only (rule `2*`; `latest` is still pushed
