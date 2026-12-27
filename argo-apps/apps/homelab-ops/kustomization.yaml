@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - serviceaccounts.yaml
+  - rbac.yaml
+  - external-secret.yaml
+  - network-policy.yaml
+  - runner.yaml
+configMapGenerator:
+  - name: homelab-ops-scripts
+    namespace: homelab-ops
+    files:
+      - restart.py
+      - velero.py
+      - sync-github.sh

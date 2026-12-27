@@ -9,6 +9,7 @@ resources:
   - gitea.yaml
   - gitea-homelab-creds.yaml
   - harbor.yaml
+  - homelab-ops.yaml
   - homelab.yaml
   - keycloak.yaml
   - kubelet-csr-approver.yaml

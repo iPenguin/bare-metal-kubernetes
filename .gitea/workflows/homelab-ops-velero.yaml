@@ -1,0 +1,49 @@
+# Manual Velero backup or status check.
+---
+name: homelab-ops-velero
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        required: true
+        options:
+          - backup
+          - status
+      name:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  velero:
+    if: github.ref == 'refs/heads/master' && github.actor == 'bmilco'
+    runs-on: homelab-ops
+    timeout-minutes: 10
+    steps:
+      - name: Velero backup or status
+        env:
+          ACTION: ${{ inputs.action }}
+          NAME: ${{ inputs.name }}
+        run: |
+          set -euo pipefail
+          token_file=$(mktemp)
+          trap 'rm -f "$token_file"' EXIT
+          python3 - "$token_file" <<'PY'
+          import json, os, ssl, sys, urllib.request
+          token = open("/var/run/secrets/kubernetes.io/serviceaccount/token", encoding="utf-8").read()
+          body = json.dumps({"apiVersion": "authentication.k8s.io/v1", "kind": "TokenRequest", "spec": {"expirationSeconds": 600}}).encode()
+          req = urllib.request.Request(
+              "https://kubernetes.default.svc/api/v1/namespaces/homelab-ops/serviceaccounts/homelab-ops-velero/token",
+              data=body, method="POST",
+              headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+          )
+          ctx = ssl.create_default_context(cafile="/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
+          with urllib.request.urlopen(req, context=ctx, timeout=30) as resp:
+              open(sys.argv[1], "w", encoding="utf-8").write(json.load(resp)["status"]["token"])
+          os.chmod(sys.argv[1], 0o600)
+          PY
+          TOKEN_FILE="$token_file" python3 /opt/homelab-ops/velero.py

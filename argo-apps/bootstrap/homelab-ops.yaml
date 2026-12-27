@@ -1,0 +1,54 @@
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: homelab-ops
+  namespace: argocd
+spec:
+  description: Manual homelab ops runner
+  destinations:
+    - namespace: homelab-ops
+      server: '*'
+    - namespace: velero
+      server: '*'
+    - namespace: ai
+      server: '*'
+    - namespace: dashy
+      server: '*'
+    - namespace: external-dns
+      server: '*'
+    - namespace: kubelet-csr-approver
+      server: '*'
+    - namespace: cert-manager
+      server: '*'
+    - namespace: minio
+      server: '*'
+    - namespace: nextcloud
+      server: '*'
+    - namespace: plex
+      server: '*'
+    - namespace: kube-utils
+      server: '*'
+  sourceRepos:
+    - https://github.com/ipenguin/bare-metal-kubernetes.git
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+      name: homelab-ops
+  namespaceResourceWhitelist:
+    - group: ''
+      kind: ConfigMap
+    - group: ''
+      kind: ServiceAccount
+    - group: ''
+      kind: PersistentVolumeClaim
+    - group: apps
+      kind: StatefulSet
+    - group: cilium.io
+      kind: CiliumNetworkPolicy
+    - group: external-secrets.io
+      kind: ExternalSecret
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
