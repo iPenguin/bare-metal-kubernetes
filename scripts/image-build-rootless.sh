@@ -3,11 +3,16 @@
 set -euo pipefail
 
 if [ "$(id -u)" -eq 0 ]; then
-  id buildkit >/dev/null 2>&1 || useradd --uid 1000 --user-group --create-home buildkit
-  grep -q '^buildkit:' /etc/subuid || echo 'buildkit:100000:65536' >> /etc/subuid
-  grep -q '^buildkit:' /etc/subgid || echo 'buildkit:100000:65536' >> /etc/subgid
-  chown -R buildkit:buildkit "$GITHUB_WORKSPACE"
-  exec runuser -u buildkit -- env \
+  if getent passwd 1000 >/dev/null; then
+    build_user=$(getent passwd 1000 | cut -d: -f1)
+  else
+    useradd --uid 1000 --user-group --create-home buildkit
+    build_user=buildkit
+  fi
+  grep -q "^${build_user}:" /etc/subuid || echo "${build_user}:100000:65536" >> /etc/subuid
+  grep -q "^${build_user}:" /etc/subgid || echo "${build_user}:100000:65536" >> /etc/subgid
+  chown -R "${build_user}:${build_user}" "$GITHUB_WORKSPACE"
+  exec runuser -u "$build_user" -- env \
     BUILDKIT_IMAGE="$BUILDKIT_IMAGE" \
     BUILDKIT_VERSION="$BUILDKIT_VERSION" \
     BUILDKIT_SHA256="$BUILDKIT_SHA256" \
