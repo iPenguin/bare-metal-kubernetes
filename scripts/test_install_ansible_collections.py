@@ -59,14 +59,14 @@ exit 0
         self.assertEqual(
             calls[1:],
             [
-                "collection install --no-deps https://github.com/ansible-collections/community.library_inventory_filtering.git,1.1.5 -p /tmp/collections",
-                "collection install --no-deps https://github.com/ansible-middleware/common.git,2.0.0 -p /tmp/collections",
-                "collection install --no-deps https://github.com/ansible-collections/ansible.posix.git,2.2.2 -p /tmp/collections",
-                "collection install --no-deps https://github.com/ansible-collections/community.general.git,14.0.1 -p /tmp/collections",
-                "collection install --no-deps https://github.com/ansible-collections/kubernetes.core.git,6.6.1 -p /tmp/collections",
-                "collection install --no-deps https://github.com/nn708/ansible-openwrt.git,v0.4.1 -p /tmp/collections",
-                "collection install --no-deps https://github.com/ansible-collections/community.hashi_vault.git,7.1.0 -p /tmp/collections",
-                "collection install --no-deps https://github.com/ansible-middleware/keycloak.git,3.1.3 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-collections/community.library_inventory_filtering.git,1.1.5 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-middleware/common.git,2.0.0 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-collections/ansible.posix.git,2.2.2 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-collections/community.general.git,14.0.1 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-collections/kubernetes.core.git,6.6.1 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/nn708/ansible-openwrt.git,v0.4.1 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-collections/community.hashi_vault.git,7.1.0 -p /tmp/collections",
+                "collection install --no-deps git+https://github.com/ansible-middleware/keycloak.git,3.1.3 -p /tmp/collections",
             ],
         )
 

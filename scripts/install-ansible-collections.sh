@@ -84,7 +84,8 @@ for entry in "${collections[@]}"; do
 done
 
 install_git() {
-  ansible-galaxy collection install --no-deps "$1" "${path_args[@]}"
+  # ansible-galaxy treats a bare https URL as a tarball download. git+ makes it clone the tag.
+  ansible-galaxy collection install --no-deps "git+$1" "${path_args[@]}"
 }
 
 # Transitive dependencies that Galaxy would normally resolve.
