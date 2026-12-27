@@ -40,7 +40,7 @@ spec:
       initContainers:
         # --worker-dir must be a git checkout with a remote. Clone once onto the PVC.
         - name: clone
-          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9-202612210134@sha256:2e55427ba49b061f21441f985082ee3479cab3d3d11ad74be24198baf0c2216f
+          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9-202612270228@sha256:14c2d4d74236c378e69b1a028ff7346a36c2784fd7bb9e9039b176e1c1b86f58
           imagePullPolicy: IfNotPresent
           command:
             - /bin/bash
@@ -83,7 +83,7 @@ spec:
               readOnly: true
       containers:
         - name: worker
-          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9-202612210134@sha256:2e55427ba49b061f21441f985082ee3479cab3d3d11ad74be24198baf0c2216f
+          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9-202612270228@sha256:14c2d4d74236c378e69b1a028ff7346a36c2784fd7bb9e9039b176e1c1b86f58
           imagePullPolicy: IfNotPresent
           args:
             - worker
