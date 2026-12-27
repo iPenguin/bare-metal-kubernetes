@@ -18,6 +18,14 @@ permissions:
   contents: read
 
 env:
+  # renovate: datasource=docker depName=docker.io/moby/buildkit
+  BUILDKIT_IMAGE: docker.io/moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
+  # renovate: datasource=github-releases depName=moby/buildkit
+  BUILDKIT_VERSION: 0.35.2
+  BUILDKIT_SHA256: 4c4f173e211d644cc02b04f6af5701d570888edcc28509e2b2835fa1cff49b67  # pragma: allowlist secret
+  # renovate: datasource=github-releases depName=rootless-containers/rootlesskit
+  ROOTLESSKIT_VERSION: 3.4.0
+  ROOTLESSKIT_SHA256: 1a0a0f65c557f0a4af408e2843b9d6ffbef7a14b31b97e8a0d1c42a8339a736a  # pragma: allowlist secret
   # renovate: datasource=github-releases depName=helm/helm
   HELM_VERSION: 3.22.1
   HELM_SHA256: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea  # pragma: allowlist secret
@@ -31,22 +39,42 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    container:
-      # renovate: datasource=docker depName=docker.io/moby/buildkit
-      image: docker.io/moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
-      options: --user 1000:1000
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Build images
-        env:
-          BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
         run: |
           set -euo pipefail
+          if [ "$(id -u)" -eq 0 ]; then
+            echo "rootless BuildKit must not run as root" >&2
+            exit 1
+          fi
+          echo "buildkit image pin: ${BUILDKIT_IMAGE}"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          curl -fsSL -o "$work/buildkit.tgz" \
+            "https://github.com/moby/buildkit/releases/download/v${BUILDKIT_VERSION}/buildkit-v${BUILDKIT_VERSION}.linux-amd64.tar.gz"
+          echo "${BUILDKIT_SHA256}  $work/buildkit.tgz" | sha256sum -c
+          tar -xzf "$work/buildkit.tgz" -C "$work"
+          curl -fsSL -o "$work/rootlesskit.tgz" \
+            "https://github.com/rootless-containers/rootlesskit/releases/download/v${ROOTLESSKIT_VERSION}/rootlesskit-x86_64.tar.gz"
+          echo "${ROOTLESSKIT_SHA256}  $work/rootlesskit.tgz" | sha256sum -c
+          tar -xzf "$work/rootlesskit.tgz" -C "$work"
+          export PATH="$work/bin:$work:$PATH"
+          export XDG_RUNTIME_DIR="$work/run"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          rootlesskit --net=host buildkitd --oci-worker-no-process-sandbox --addr "unix://$XDG_RUNTIME_DIR/buildkitd.sock" &
+          daemon_pid=$!
+          trap 'kill "$daemon_pid" 2>/dev/null || true; rm -rf "$work"' EXIT
+          for _ in $(seq 1 30); do
+            [ -S "$XDG_RUNTIME_DIR/buildkitd.sock" ] && break
+            sleep 1
+          done
+          test -S "$XDG_RUNTIME_DIR/buildkitd.sock"
           kubectl_version=$(sed -n 's/^kubernetes_version: *//p' hosts/group_vars/all/versions.yaml)
           test -n "$kubectl_version"
-          buildctl-daemonless.sh build \
+          buildctl --addr "unix://$XDG_RUNTIME_DIR/buildkitd.sock" build \
             --frontend dockerfile.v0 \
             --local context=. \
             --local dockerfile=. \
@@ -58,7 +86,7 @@ jobs:
             --opt "build-arg:KUBECONFORM_SHA256=$KUBECONFORM_SHA256" \
             --opt "build-arg:CURSOR_AGENT_VERSION=$CURSOR_AGENT_VERSION" \
             --opt "build-arg:CURSOR_AGENT_SHA256=$CURSOR_AGENT_SHA256"
-          buildctl-daemonless.sh build \
+          buildctl --addr "unix://$XDG_RUNTIME_DIR/buildkitd.sock" build \
             --frontend dockerfile.v0 \
             --local context=images/ai-base \
             --local dockerfile=images/ai-base \
