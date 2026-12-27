@@ -122,16 +122,21 @@ def rule_for(rules: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
 
 
 def workflow_doc(text: str) -> dict[str, Any]:
-    proc = subprocess.run(
-        ["yq", "-o=json", "-"],
-        input=text,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise SetupError("cannot parse workflow yaml")
-    doc = json.loads(proc.stdout or "{}")
+    if subprocess.run(["sh", "-c", "command -v yq"], capture_output=True, check=False).returncode == 0:
+        proc = subprocess.run(
+            ["yq", "-o=json", "-"],
+            input=text,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise SetupError("cannot parse workflow yaml")
+        doc = json.loads(proc.stdout or "{}")
+        return doc if isinstance(doc, dict) else {}
+    import yaml
+
+    doc = yaml.safe_load(text) or {}
     return doc if isinstance(doc, dict) else {}
 
 

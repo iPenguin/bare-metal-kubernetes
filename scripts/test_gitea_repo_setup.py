@@ -5,6 +5,7 @@ import json
 import os
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -15,7 +16,7 @@ from urllib.parse import urlparse
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "gitea_repo_setup.py"
 PLAYBOOK = ROOT / "gitea-repo-setup.yaml"
-PYTHON = "bot-python"
+PYTHON = sys.executable
 
 
 class MockGitea(BaseHTTPRequestHandler):
