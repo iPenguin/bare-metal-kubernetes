@@ -1,18 +1,21 @@
-"""Tests for Gitea repository setup against a local mock."""
+"""Tests for Gitea repository setup against a local HTTPS mock."""
 from __future__ import annotations
 
 import json
 import os
+import ssl
 import subprocess
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "gitea_repo_setup.py"
 PLAYBOOK = ROOT / "gitea-repo-setup.yaml"
+PYTHON = "bot-python"
 
 
 class MockGitea(BaseHTTPRequestHandler):
@@ -36,11 +39,22 @@ class MockGitea(BaseHTTPRequestHandler):
             return None
         return json.loads(self.rfile.read(length))
 
+    def _visible_rule(self, repo: str, rule: dict) -> dict:
+        visible = dict(rule)
+        access = set(self.state["repo_teams"].get(repo, [])) | {"Owners"}
+        for key in ("approvals_whitelist_teams", "merge_whitelist_teams", "push_whitelist_teams"):
+            if key in visible:
+                visible[key] = [team for team in visible.get(key) or [] if team in access]
+        return visible
+
     def do_GET(self):  # noqa: N802
         self.state["calls"].append(("GET", self.path))
-        parsed = urlparse(self.path)
-        path = parsed.path.removeprefix("/api/v1")
-        query = parse_qs(parsed.query)
+        path = urlparse(self.path).path.removeprefix("/api/v1")
+        if self.state.get("redirect"):
+            self.send_response(302)
+            self.send_header("Location", self.state["redirect"])
+            self.end_headers()
+            return
         if path == "/repos/homelab/bare-metal-kubernetes":
             return self._send(200, {"name": "bare-metal-kubernetes", "default_branch": "master"})
         if path == "/repos/homelab/bare-metal-kubernetes/branch_protections":
@@ -54,7 +68,12 @@ class MockGitea(BaseHTTPRequestHandler):
             return self._send(200, self.state["members"].get(team_id, []))
         if path.startswith("/users/") and path.endswith("/keys"):
             user = path.split("/")[2]
-            return self._send(200, self.state["keys"].get(user, []))
+            reads = self.state["key_reads"].get(user, 0) + 1
+            self.state["key_reads"][user] = reads
+            keys = self.state["keys"].get(user, [])
+            if self.state.get("drop_key_on_second_read") and reads > 1:
+                keys = []
+            return self._send(200, keys)
         if path.startswith("/users/") and path.endswith("/gpg_keys"):
             return self._send(200, [])
         if path.startswith("/repos/homelab/") and path.count("/") == 3:
@@ -64,7 +83,8 @@ class MockGitea(BaseHTTPRequestHandler):
             return self._send(404, {"message": "not found"})
         if path.endswith("/branch_protections"):
             repo = path.split("/")[3]
-            return self._send(200, self.state["protections"].get(repo, []))
+            rules = [self._visible_rule(repo, rule) for rule in self.state["protections"].get(repo, [])]
+            return self._send(200, rules)
         if path.endswith("/teams") and path.startswith("/repos/"):
             repo = path.split("/")[3]
             names = self.state["repo_teams"].get(repo, [])
@@ -72,7 +92,7 @@ class MockGitea(BaseHTTPRequestHandler):
         if "/contents/.gitea/workflows" in path:
             repo = path.split("/")[3]
             files = self.state["workflows"].get(repo, {})
-            if path.endswith("/contents/.gitea/workflows") or path.endswith("/contents/.gitea/workflows/"):
+            if path.rstrip("/").endswith("/contents/.gitea/workflows"):
                 if not files:
                     return self._send(404, {"message": "not found"})
                 return self._send(200, [{"name": name} for name in files])
@@ -82,7 +102,7 @@ class MockGitea(BaseHTTPRequestHandler):
             import base64
             content = base64.b64encode(files[name].encode()).decode()
             return self._send(200, {"content": content, "encoding": "base64"})
-        return self._send(404, {"message": path, "query": query})
+        return self._send(404, {"message": path})
 
     def do_POST(self):  # noqa: N802
         self.state["calls"].append(("POST", self.path))
@@ -109,15 +129,12 @@ class MockGitea(BaseHTTPRequestHandler):
             return self._send(201, self.state["repos"][name])
         if path.endswith("/branch_protections"):
             repo = path.split("/")[3]
-            self.state["protections"].setdefault(repo, []).append(body)
+            if self.state.get("fail_protection"):
+                return self._send(500, {"message": "protection failed"})
+            self.state["protections"].setdefault(repo, []).append(self._visible_rule(repo, body))
             return self._send(201, body)
         if path.startswith("/admin/users/") and path.endswith("/keys"):
-            user = path.split("/")[3]
-            self.state["keys"].setdefault(user, []).append({
-                "title": body.get("title"),
-                "key": body.get("key"),
-                "fingerprint": body.get("key"),
-            })
+            self.state["key_writes"] = self.state.get("key_writes", 0) + 1
             return self._send(201, body)
         return self._send(404, {"message": path})
 
@@ -135,7 +152,7 @@ class MockGitea(BaseHTTPRequestHandler):
             rules = self.state["protections"].setdefault(repo, [])
             for index, rule in enumerate(rules):
                 if rule.get("rule_name") == name:
-                    rules[index] = {**rule, **body}
+                    rules[index] = self._visible_rule(repo, {**rule, **body})
                     return self._send(200, rules[index])
             return self._send(404, {"message": name})
         return self._send(404, {"message": path})
@@ -149,6 +166,17 @@ class MockGitea(BaseHTTPRequestHandler):
             self.state["repo_teams"].setdefault(repo, [])
             if team not in self.state["repo_teams"][repo]:
                 self.state["repo_teams"][repo].append(team)
+            return self._send(204, None)
+        return self._send(404, {"message": path})
+
+    def do_DELETE(self):  # noqa: N802
+        self.state["calls"].append(("DELETE", self.path))
+        path = urlparse(self.path).path.removeprefix("/api/v1")
+        if "/teams/" in path and path.startswith("/repos/"):
+            repo = path.split("/")[3]
+            team = path.rsplit("/", 1)[-1]
+            teams = self.state["repo_teams"].setdefault(repo, [])
+            self.state["repo_teams"][repo] = [name for name in teams if name != team]
             return self._send(204, None)
         return self._send(404, {"message": path})
 
@@ -182,6 +210,7 @@ class GiteaRepoSetupTests(unittest.TestCase):
     def setUp(self):
         self.state = {
             "calls": [],
+            "key_reads": {},
             "reference_rule": reference_rule(),
             "teams": [
                 {"id": 1, "name": "Owners"},
@@ -204,25 +233,40 @@ class GiteaRepoSetupTests(unittest.TestCase):
             "workflows": {},
         }
         MockGitea.state = self.state
+        self.tmpdir = tempfile.TemporaryDirectory()
+        cert = Path(self.tmpdir.name) / "cert.pem"
+        key = Path(self.tmpdir.name) / "key.pem"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-keyout", str(key), "-out", str(cert),
+             "-days", "1", "-nodes", "-subj", "/CN=127.0.0.1",
+             "-addext", "subjectAltName=IP:127.0.0.1"],
+            check=True, capture_output=True,
+        )
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), MockGitea)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
-        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.url = f"https://127.0.0.1:{self.server.server_address[1]}"
+        self.ca = str(cert)
 
     def tearDown(self):
         self.server.shutdown()
         self.server.server_close()
+        self.tmpdir.cleanup()
 
-    def run_setup(self, *extra: str, repo: str = "new-repo"):
+    def run_setup(self, *extra: str, repo: str = "new-repo", url: str | None = None):
         env = os.environ.copy()
         env["GITEA_TOKEN"] = "test-token"
-        cmd = ["python3", str(SCRIPT), "--url", self.url, "--repo", repo, *extra]
+        env["GITEA_CA_FILE"] = self.ca
+        cmd = [PYTHON, str(SCRIPT), "--url", url or self.url, "--repo", repo, *extra]
         return subprocess.run(cmd, cwd=ROOT, env=env, text=True, capture_output=True)
 
     def writes(self):
         return [call for call in self.state["calls"] if call[0] != "GET"]
 
-    def test_creation_and_rerun_are_idempotent(self):
+    def test_creation_and_rerun_need_update(self):
         first = self.run_setup()
         self.assertEqual(first.returncode, 0, first.stderr)
         self.assertIn("create homelab/new-repo", first.stdout)
@@ -233,7 +277,7 @@ class GiteaRepoSetupTests(unittest.TestCase):
         self.assertTrue(repo["allow_squash_merge"])
         self.assertTrue(repo["allow_rebase"])
         self.assertTrue(repo["default_delete_branch_after_merge"])
-        self.assertEqual(self.state["repo_teams"]["new-repo"], ["Owners", "Bots", "Renovate", "AgentBox"])
+        self.assertEqual(self.state["repo_teams"]["new-repo"], ["Owners", "Renovate", "Bots", "AgentBox"])
         rules = {rule["rule_name"]: rule for rule in self.state["protections"]["new-repo"]}
         self.assertFalse(rules["main"]["enable_push"])
         self.assertTrue(rules["main"]["require_signed_commits"])
@@ -241,32 +285,85 @@ class GiteaRepoSetupTests(unittest.TestCase):
         self.assertEqual(rules["main"]["approvals_whitelist_teams"], ["Owners"])
         self.assertFalse(rules["main"]["enable_status_check"])
         self.assertEqual(rules["renovate/**"]["push_whitelist_teams"], ["Renovate"])
-        self.assertNotIn("Approvers", self.state["repo_teams"]["new-repo"])
-        self.assertNotIn("Fixup", self.state["repo_teams"]["new-repo"])
+        methods = [call[0] + " " + call[1] for call in self.writes()]
+        protect_at = next(i for i, item in enumerate(methods) if item.startswith("POST ") and item.endswith("/branch_protections"))
+        bots_at = next(i for i, item in enumerate(methods) if item.endswith("/teams/Bots"))
+        self.assertLess(protect_at, bots_at)
+        refused = self.run_setup()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("already exists", refused.stderr)
         writes = self.writes()
-        second = self.run_setup()
+        second = self.run_setup("--update", "true")
         self.assertEqual(second.returncode, 0, second.stderr)
         self.assertIn("no changes", second.stdout)
         self.assertEqual(self.writes(), writes)
+        self.assertEqual(self.state.get("key_writes", 0), 0)
+
+    def test_existing_repo_and_homelab_ops_are_refused(self):
+        self.state["repos"]["homelab-ops"] = {"name": "homelab-ops", "default_branch": "main"}
+        blocked = self.run_setup("--update", "true", repo="Homelab-Ops")
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("homelab-ops", blocked.stderr)
+        self.assertEqual(self.writes(), [])
+
+    def test_boolean_options_are_strict(self):
+        bad = self.run_setup("--private", "no")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("true or false", bad.stderr)
+        self.assertEqual(self.writes(), [])
+        created = self.run_setup("--private", "false")
+        self.assertEqual(created.returncode, 0, created.stderr)
+        self.assertFalse(self.state["repos"]["new-repo"]["private"])
+
+    def test_http_url_is_rejected_before_a_request(self):
+        proc = self.run_setup(url="http://127.0.0.1:9")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("https://", proc.stderr)
+        self.assertEqual(self.state["calls"], [])
+
+    def test_redirect_is_refused(self):
+        self.state["redirect"] = "https://example.invalid/api/v1/repos/homelab/bare-metal-kubernetes"
+        proc = self.run_setup()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("redirect", proc.stderr)
+        self.assertEqual(self.writes(), [])
 
     def test_check_mode_makes_no_writes(self):
         proc = self.run_setup("--check")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("would create homelab/new-repo", proc.stdout)
         self.assertEqual(self.writes(), [])
-        self.assertNotIn("new-repo", self.state["repos"])
 
-    def test_ci_checks_are_required_only_when_a_workflow_exists(self):
+    def test_ci_checks_use_pull_request_contexts_and_are_preserved(self):
         created = self.run_setup()
         self.assertEqual(created.returncode, 0, created.stderr)
         self.state["workflows"]["new-repo"] = {
             "ci.yaml": "name: ci\non:\n  pull_request:\njobs:\n  test:\n    runs-on: ubuntu-latest\n",
         }
-        updated = self.run_setup()
+        updated = self.run_setup("--update", "true")
         self.assertEqual(updated.returncode, 0, updated.stderr)
         rule = next(rule for rule in self.state["protections"]["new-repo"] if rule["rule_name"] == "main")
+        self.assertEqual(rule["status_check_contexts"], ["ci / test (pull_request)"])
+        self.state["workflows"]["new-repo"] = {}
+        preserved = self.run_setup("--update", "true")
+        self.assertEqual(preserved.returncode, 0, preserved.stderr)
+        rule = next(rule for rule in self.state["protections"]["new-repo"] if rule["rule_name"] == "main")
         self.assertTrue(rule["enable_status_check"])
-        self.assertEqual(rule["status_check_contexts"], ["ci / test"])
+        self.assertEqual(rule["status_check_contexts"], ["ci / test (pull_request)"])
+
+    def test_protection_failure_removes_teams_added_this_run(self):
+        self.state["fail_protection"] = True
+        proc = self.run_setup()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.state["repo_teams"].get("new-repo"), ["Owners"])
+
+    def test_missing_key_on_second_read_fails_without_restoring(self):
+        self.state["drop_key_on_second_read"] = True
+        proc = self.run_setup()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("disappeared", proc.stderr)
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(self.state.get("key_writes", 0), 0)
 
     def test_reference_read_failure_makes_no_writes(self):
         self.state["forbid_reference"] = True
@@ -290,11 +387,13 @@ class GiteaRepoSetupTests(unittest.TestCase):
         env = os.environ.copy()
         env["GITEA_TOKEN"] = "test-token"
         env["GITEA_URL"] = self.url
-        vault = Path(self.url.replace("http://127.0.0.1:", "/tmp/gitea-vault-"))
+        env["GITEA_CA_FILE"] = self.ca
+        vault = Path(self.tmpdir.name) / "vault"
         vault.write_text("ci\n")
         env["ANSIBLE_VAULT_PASSWORD_FILE"] = str(vault)
         proc = subprocess.run(
-            ["ansible-playbook", str(PLAYBOOK), "-e", "repo=new-repo", "-e", f"gitea_url={self.url}", "--check", "--diff"],
+            ["ansible-playbook", str(PLAYBOOK), "-e", "repo=new-repo", "-e", f"gitea_url={self.url}",
+             "-e", "gitea_private=false", "--check", "--diff"],
             cwd=ROOT, env=env, text=True, capture_output=True,
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

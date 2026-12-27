@@ -21,7 +21,9 @@
       - --checks
       - "{{ gitea_status_checks | default('auto') }}"
       - --private
-      - "{{ gitea_private | default(true) | ternary('true', 'false') }}"
+      - "{{ gitea_private | default('true') }}"
+      - --update
+      - "{{ gitea_update | default('false') }}"
   tasks:
     - name: Require a repository name
       ansible.builtin.assert:
@@ -38,7 +40,7 @@
 
     - name: Configure the repository
       ansible.builtin.command:
-        argv: "{{ [ansible_playbook_python, playbook_dir ~ '/scripts/gitea_repo_setup.py'] + gitea_setup_args + (['--check'] if ansible_check_mode else []) }}"
+        argv: "{{ ['bot-python', playbook_dir ~ '/scripts/gitea_repo_setup.py'] + gitea_setup_args + (['--check'] if ansible_check_mode else []) }}"
       environment:
         GITEA_TOKEN: "{{ lookup('env', 'GITEA_TOKEN') }}"
         GITEA_URL: "{{ gitea_url | default(lookup('env', 'GITEA_URL') | default('https://git.clt.milco.casa', true), true) }}"
