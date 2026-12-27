@@ -19,7 +19,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # git/openssh-client: clone, push and SSH commit signing (ssh-keygen -Y sign)
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git jq openssh-client ripgrep \
+    && apt-get install -y --no-install-recommends ca-certificates curl git jq openssh-client ripgrep shellcheck \
     && rm -rf /var/lib/apt/lists/*
 
 RUN set -eux; \

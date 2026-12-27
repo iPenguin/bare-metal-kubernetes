@@ -6,6 +6,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: agent-box
+  namespace: agent-box
   labels:
     app.kubernetes.io/name: agent-box
 spec:
