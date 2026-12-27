@@ -60,3 +60,11 @@ spec:
             valueFiles:
               - '$valuesSrc/argo-apps/apps/gitea/actions-values.yaml'
               - '$valuesSrc/argo-apps/apps/gitea/actions-docker-values.yaml'
+        - repoURL: 'https://dl.gitea.io/charts/'
+          chart: actions
+          targetRevision: 0.1.4
+          helm:
+            releaseName: gitea-actions-rootless
+            valueFiles:
+              - '$valuesSrc/argo-apps/apps/gitea/actions-values.yaml'
+              - '$valuesSrc/argo-apps/apps/gitea/actions-rootless-values.yaml'

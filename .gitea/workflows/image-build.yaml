@@ -1,0 +1,40 @@
+# PR image builds. Rootless BuildKit on the rootless-build runner.
+# No Harbor login and no push. Master pushes still publish from docker-build
+# (agent-box.yaml, ai-base.yaml). Build args come from agent-box.yaml.
+---
+name: image-build
+
+on:
+  pull_request:
+    paths:
+      - images/**
+      - requirements-ci.lock
+      - requirements.yml
+      - scripts/install-ansible-collections.sh
+      - scripts/image-build-rootless.sh
+      - hosts/group_vars/all/versions.yaml
+      - roles/bot_tools/files/extract.py
+      - .gitea/workflows/agent-box.yaml
+      - .gitea/workflows/image-build.yaml
+
+permissions:
+  contents: read
+
+env:
+  # renovate: datasource=github-releases depName=moby/buildkit
+  BUILDKIT_VERSION: 0.35.2
+  BUILDKIT_SHA256: 4c4f173e211d644cc02b04f6af5701d570888edcc28509e2b2835fa1cff49b67  # pragma: allowlist secret
+  # renovate: datasource=github-releases depName=rootless-containers/rootlesskit
+  ROOTLESSKIT_VERSION: 3.4.0
+  ROOTLESSKIT_SHA256: 1a0a0f65c557f0a4af408e2843b9d6ffbef7a14b31b97e8a0d1c42a8339a736a  # pragma: allowlist secret
+
+jobs:
+  build:
+    runs-on: rootless-build
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build images
+        run: ./scripts/image-build-rootless.sh

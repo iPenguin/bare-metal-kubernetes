@@ -1,8 +1,8 @@
 ---
 # Release gitea-actions: the default runner for every repo (global token, labels
 # ubuntu-*). It runs PR jobs, so jobs get no Docker socket and nothing privileged.
-# actions-build-values.yaml and actions-docker-values.yaml layer the
-# docker-capable runners on top of this file.
+# actions-build-values.yaml, actions-docker-values.yaml and
+# actions-rootless-values.yaml layer the other runners on top of this file.
 enabled: true
 
 giteaRootURL: https://git.clt.milco.casa

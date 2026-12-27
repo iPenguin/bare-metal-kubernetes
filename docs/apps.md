@@ -156,6 +156,11 @@ that checkout.
   helm, kubeconform, shellcheck, the pr-checks lint tools, Grok Build CLI), built by
   `.gitea/workflows/agent-box.yaml` on `docker-build` on push to master. Each
   build pushes one new tag, `<cli version>-<yyyymmddHHMM>`, and prints its digest.
+  Pull requests that touch an image build it with the SHA-256-verified
+  BuildKit `v0.35.2` and RootlessKit `v3.4.0` release tarballs on
+  `rootless-build` (`.gitea/workflows/image-build.yaml`). Those jobs do not
+  log in to Harbor and do not push. The job stays unprivileged and has no
+  Docker socket. The later isolation path is CRI-O 1.37 `hostUsers: false`.
   The CLI has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its
   sha256 by hand from `https://cursor.com/install`, at least 48h after its
   release, and check the tarball hash from a second network (not the one that
@@ -321,23 +326,34 @@ configs, recipes, and prompts do not belong in this repo.
   `GITEA__QUEUE__CONN_STR`). The valkey subchart uses `auth.existingSecret`.
   Set `valkey.global.valkey.password` to empty so the parent chart does not
   bake its default into `gitea-inline-config`.
-- Actions runners: three releases of the `actions` chart, each with its own
+- Actions runners: four releases of the `actions` chart, each with its own
   dind and a 50Gi `docker-data` emptyDir. Each runs on its own medium
   worker (required pod anti-affinity) and has CPU and memory limits.
   Placement prefers non-GPU nodes and falls back to a GPU medium worker
   when one is out.
   - `gitea-actions` (`actions-values.yaml`): global token, labels `ubuntu-*`,
     4 slots. It runs PR jobs, so jobs get no Docker socket (`docker_host: "-"`)
-    and can't use `docker build` or `docker run`. The token is OpenBao
+    and can't use `docker build` or `docker run`. Jobs keep default seccomp,
+    AppArmor, and masked `/proc` and `/sys`. The token is OpenBao
     `kv/apps/gitea/gitea-runner-token`, key `token` (ExternalSecret
     `gitea-runner-token`).
   - `gitea-actions-build` (`actions-build-values.yaml` on top of it): label
     `docker-build`, 1 slot, jobs get the socket. Only `ai-base` and `agent-box` use it, never
     on `pull_request`; `scripts/check-runner-labels.py` fails pr-checks
-    otherwise, and on any workflow here using `docker`. The
+    otherwise, and on any workflow here using `docker`. The shared `docker`
+    runner is not used for unmerged branches. The
     token is repo-scoped to `homelab/bare-metal-kubernetes`. Mint it in the
     repo's Settings > Actions > Runners and store it in OpenBao at
     `kv/apps/gitea/gitea-runner-build-token`, key `token`.
+  - `gitea-actions-rootless` (`actions-rootless-values.yaml` on top of
+    `actions-values.yaml`): label `rootless-build`, 1 slot, jobs get no
+    Docker socket (`docker_host: "-"`) and stay unprivileged. Runner config
+    sets seccomp, AppArmor, and system paths unconfined so rootless BuildKit
+    can create a user namespace. Only `image-build.yaml` uses this label;
+    `scripts/check-runner-labels.py` fails pr-checks otherwise. The token is
+    repo-scoped to `homelab/bare-metal-kubernetes`. Mint it in the repo's
+    Settings > Actions > Runners and store it in OpenBao at
+    `kv/apps/gitea/gitea-runner-rootless-token`, key `token`.
   - `gitea-actions-docker` (`actions-docker-values.yaml`): label `docker`,
     1 slot, its own dind, jobs get the socket, no secrets. For app repos
     whose CI needs Docker (`runs-on: docker`). Org-scoped to `homelab`; token
@@ -346,7 +362,7 @@ configs, recipes, and prompts do not belong in this repo.
     reuse `ubuntu-*`. Use it only for jobs triggered by `push` to the repo's
     default branch, never `pull_request`: anyone who controls the job controls
     a privileged dind. Keep lint and tests on `ubuntu-*`.
-  - Build and docker runners run `post-task.sh`
+  - Build, docker, and rootless runners run `post-task.sh`
     (`runner-post-task-configmap.yaml`) after every job. It removes all of
     dind's containers, images, volumes and build cache before the next job,
     so builds start cold. It doesn't help once a job escapes dind to the node.
