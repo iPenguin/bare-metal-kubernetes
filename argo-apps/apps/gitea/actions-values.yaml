@@ -1,8 +1,8 @@
 ---
 # Release gitea-actions: the default runner for every repo (global token, labels
 # ubuntu-*). It runs PR jobs, so jobs get no Docker socket and nothing privileged.
-# actions-build-values.yaml and actions-docker-values.yaml layer the
-# docker-capable runners on top of this file.
+# actions-build-values.yaml, actions-docker-values.yaml and
+# actions-rootless-values.yaml layer the other runners on top of this file.
 enabled: true
 
 giteaRootURL: https://git.clt.milco.casa
@@ -87,10 +87,6 @@ statefulset:
         # "-": the runner uses dind, but job and service containers don't get its socket.
         docker_host: "-"
         privileged: false
-        # Runner-level only. Workflow container.options cannot set these while
-        # privileged is false. Rootless BuildKit needs a user namespace; jobs
-        # stay unprivileged and still have no Docker socket.
-        options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
         valid_volumes: []
         force_pull: true
 

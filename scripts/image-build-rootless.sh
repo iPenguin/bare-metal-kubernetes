@@ -13,23 +13,27 @@ if [ "$(id -u)" -eq 0 ]; then
   grep -q "^${build_user}:" /etc/subgid || echo "${build_user}:100000:65536" >> /etc/subgid
   chown -R "${build_user}:${build_user}" "$GITHUB_WORKSPACE"
   exec runuser -u "$build_user" -- env \
-    BUILDKIT_IMAGE="$BUILDKIT_IMAGE" \
     BUILDKIT_VERSION="$BUILDKIT_VERSION" \
     BUILDKIT_SHA256="$BUILDKIT_SHA256" \
     ROOTLESSKIT_VERSION="$ROOTLESSKIT_VERSION" \
     ROOTLESSKIT_SHA256="$ROOTLESSKIT_SHA256" \
-    HELM_VERSION="$HELM_VERSION" \
-    HELM_SHA256="$HELM_SHA256" \
-    KUBECONFORM_VERSION="$KUBECONFORM_VERSION" \
-    KUBECONFORM_SHA256="$KUBECONFORM_SHA256" \
-    CURSOR_AGENT_VERSION="$CURSOR_AGENT_VERSION" \
-    CURSOR_AGENT_SHA256="$CURSOR_AGENT_SHA256" \
     GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
     "$GITHUB_WORKSPACE/scripts/image-build-rootless.sh"
 fi
 
 test "$(id -u)" -eq 1000
-echo "buildkit image pin: ${BUILDKIT_IMAGE}"
+pin() {
+  sed -n "s/^  $1: *//p" "$GITHUB_WORKSPACE/.gitea/workflows/agent-box.yaml" | awk '{print $1; exit}'
+}
+HELM_VERSION=$(pin HELM_VERSION)
+HELM_SHA256=$(pin HELM_SHA256)
+KUBECONFORM_VERSION=$(pin KUBECONFORM_VERSION)
+KUBECONFORM_SHA256=$(pin KUBECONFORM_SHA256)
+CURSOR_AGENT_VERSION=$(pin CURSOR_AGENT_VERSION)
+CURSOR_AGENT_SHA256=$(pin CURSOR_AGENT_SHA256)
+test -n "$HELM_VERSION" && test -n "$HELM_SHA256"
+test -n "$KUBECONFORM_VERSION" && test -n "$KUBECONFORM_SHA256"
+test -n "$CURSOR_AGENT_VERSION" && test -n "$CURSOR_AGENT_SHA256"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 curl -fsSL -o "$work/buildkit.tgz" \

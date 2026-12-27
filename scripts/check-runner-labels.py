@@ -3,8 +3,9 @@
 
 docker-build is for image-build workflows (ai-base.yaml, agent-box.yaml) only, and
 those workflows must not run on pull
-requests. docker is for app repos, never this one. Labels aren't access
-control: this catches mistakes, not a PR that edits both files.
+requests. rootless-build is for image-build.yaml only. docker is for app
+repos, never this one. Labels aren't access control: this catches mistakes,
+not a PR that edits both files.
 """
 from __future__ import annotations
 
@@ -15,6 +16,8 @@ import yaml
 
 BUILD_LABEL = "docker-build"
 BUILD_WORKFLOWS = frozenset({"ai-base.yaml", "agent-box.yaml"})
+ROOTLESS_LABEL = "rootless-build"
+ROOTLESS_WORKFLOWS = frozenset({"image-build.yaml"})
 APP_LABEL = "docker"
 PR_EVENTS = {"pull_request", "pull_request_target"}
 
@@ -53,6 +56,9 @@ def check(path: Path) -> list[str]:
                 problems.append(f"{where} uses runs-on: {BUILD_LABEL}, which is for {allowed} only")
             elif events(on) & PR_EVENTS:
                 problems.append(f"{where} uses runs-on: {BUILD_LABEL} in a workflow that runs on pull requests")
+        if ROOTLESS_LABEL in used and path.name not in ROOTLESS_WORKFLOWS:
+            allowed = ", ".join(sorted(ROOTLESS_WORKFLOWS))
+            problems.append(f"{where} uses runs-on: {ROOTLESS_LABEL}, which is for {allowed} only")
     return problems
 
 
