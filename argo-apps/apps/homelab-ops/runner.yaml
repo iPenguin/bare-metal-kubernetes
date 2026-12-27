@@ -1,0 +1,92 @@
+# Host-mode runner. No dind, no Docker socket. Image pin matches the other runners.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: homelab-ops
+  namespace: homelab-ops
+  labels:
+    app.kubernetes.io/name: homelab-ops
+spec:
+  replicas: 1
+  serviceName: homelab-ops
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: homelab-ops
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: homelab-ops
+    spec:
+      serviceAccountName: homelab-ops-runner
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: runner
+          workingDir: /data
+          image: docker.gitea.com/runner:3.5.0@sha256:66b7da94dc7dcadb2e076bec6928221336a9a637196399281c4b766fe1288242
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: GITEA_INSTANCE_URL
+              value: https://git.clt.milco.casa
+            - name: GITEA_RUNNER_REGISTRATION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gitea-runner-token
+                  key: token
+            - name: GITEA_RUNNER_NAME
+              value: homelab-ops
+            - name: GITEA_RUNNER_LABELS
+              value: "homelab-ops:host"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/data/.runner"]
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["test", "-f", "/data/.runner"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: scripts
+              mountPath: /opt/homelab-ops
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: scripts
+          configMap:
+            name: homelab-ops-scripts
+            defaultMode: 365  # 0555
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: ceph-block
+        resources:
+          requests:
+            storage: 1Gi

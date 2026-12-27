@@ -36,7 +36,8 @@
       "customType": "regex",
       "description": "Gitea Actions runner, dind and job images, written as registry/repo:tag@digest",
       "managerFilePatterns": [
-        "/^argo-apps/apps/gitea/actions(-[a-z-]+)?-values\\.yaml$/"
+        "/^argo-apps/apps/gitea/actions(-[a-z-]+)?-values\\.yaml$/",
+        "/^argo-apps/apps/homelab-ops/runner\\.yaml$/"
       ],
       "matchStrings": [
         "(?<depName>[a-z0-9.-]+\\.[a-z]+/[a-z0-9._/-]+):(?<currentValue>[A-Za-z0-9._-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"

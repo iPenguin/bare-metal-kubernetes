@@ -1,0 +1,23 @@
+# Reference template for homelab/homelab-ops. Do not copy into bare-metal-kubernetes.
+# Manual GitHub master sync. Runs only on main, only for bmilco.
+---
+name: homelab-ops-sync
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main' && github.actor == 'bmilco'
+    runs-on: homelab-ops
+    timeout-minutes: 15
+    steps:
+      - name: Sync verified master
+        env:
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_DEPLOY_KEY: ${{ secrets.GITHUB_DEPLOY_KEY }}
+        run: /opt/homelab-ops/sync-github.sh

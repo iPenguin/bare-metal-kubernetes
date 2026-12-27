@@ -1,0 +1,178 @@
+# Runner may mint tokens only for the two scoped service accounts.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: homelab-ops-token
+  namespace: homelab-ops
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [homelab-ops-restart, homelab-ops-velero]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: homelab-ops-token
+  namespace: homelab-ops
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: homelab-ops-token
+subjects:
+  - kind: ServiceAccount
+    name: homelab-ops-runner
+    namespace: homelab-ops
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: homelab-ops-restart
+  namespace: ai
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: homelab-ops-restart
+  namespace: ai
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: homelab-ops-restart
+subjects:
+  - kind: ServiceAccount
+    name: homelab-ops-restart
+    namespace: homelab-ops
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: homelab-ops-restart
+  namespace: dashy
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: homelab-ops-restart
+  namespace: dashy
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: homelab-ops-restart
+subjects:
+  - kind: ServiceAccount
+    name: homelab-ops-restart
+    namespace: homelab-ops
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: homelab-ops-restart
+  namespace: nextcloud
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: homelab-ops-restart
+  namespace: nextcloud
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: homelab-ops-restart
+subjects:
+  - kind: ServiceAccount
+    name: homelab-ops-restart
+    namespace: homelab-ops
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: homelab-ops-restart
+  namespace: plex
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: homelab-ops-restart
+  namespace: plex
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: homelab-ops-restart
+subjects:
+  - kind: ServiceAccount
+    name: homelab-ops-restart
+    namespace: homelab-ops
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: homelab-ops-restart
+  namespace: kube-utils
+rules:
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: homelab-ops-restart
+  namespace: kube-utils
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: homelab-ops-restart
+subjects:
+  - kind: ServiceAccount
+    name: homelab-ops-restart
+    namespace: homelab-ops
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: homelab-ops-velero
+  namespace: velero
+rules:
+  - apiGroups: [velero.io]
+    resources: [backups]
+    verbs: [get, list, create]
+  - apiGroups: [velero.io]
+    resources: [backupstoragelocations, schedules]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: homelab-ops-velero
+  namespace: velero
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: homelab-ops-velero
+subjects:
+  - kind: ServiceAccount
+    name: homelab-ops-velero
+    namespace: homelab-ops
