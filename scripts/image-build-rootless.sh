@@ -82,17 +82,8 @@ export PATH="$work/bin:$work:$PATH"
 export XDG_RUNTIME_DIR="$work/run"
 mkdir -p "$XDG_RUNTIME_DIR"
 echo "shell: $(cat /proc/self/attr/current)"
-echo "userns-restrict: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo unreadable)"
-findmnt -no TARGET,OPTIONS / /usr || true
-"$rootlesskit_bin" sleep 2 &
-sleep_pid=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  if [ -r "/proc/${sleep_pid}/attr/current" ]; then
-    echo "rootlesskit: $(cat /proc/${sleep_pid}/attr/current)"
-    break
-  fi
-done
-wait "$sleep_pid" || true
+grep ' /proc ' /proc/mounts || true
+ls -ld /proc/sys /proc/sys/kernel || true
 "$rootlesskit_bin" --net=host buildkitd --oci-worker-no-process-sandbox --addr "unix://$XDG_RUNTIME_DIR/buildkitd.sock" &
 daemon_pid=$!
 trap 'kill "$daemon_pid" 2>/dev/null || true; rm -rf "$work"' EXIT
