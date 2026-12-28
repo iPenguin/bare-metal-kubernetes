@@ -81,6 +81,8 @@ tar -xzf "$work/buildkit.tgz" -C "$work"
 export PATH="$work/bin:$work:$PATH"
 export XDG_RUNTIME_DIR="$work/run"
 mkdir -p "$XDG_RUNTIME_DIR"
+ls -l "$rootlesskit_bin" /usr/bin/newuidmap /usr/bin/newgidmap
+cat /proc/self/attr/current || true
 "$rootlesskit_bin" --net=host buildkitd --oci-worker-no-process-sandbox --addr "unix://$XDG_RUNTIME_DIR/buildkitd.sock" &
 daemon_pid=$!
 trap 'kill "$daemon_pid" 2>/dev/null || true; rm -rf "$work"' EXIT
