@@ -183,9 +183,10 @@ that checkout.
   build pushes one new tag, `<cli version>-<yyyymmddHHMM>`, and prints its digest.
   Pull requests that touch an image build it with the SHA-256-verified
   BuildKit `v0.35.2` and RootlessKit `v3.4.0` release tarballs on
-  `rootless-build` (`.gitea/workflows/image-build.yaml`). Those jobs do not
-  log in to Harbor and do not push. The job stays unprivileged and has no
-  Docker socket. The later isolation path is CRI-O 1.37 `hostUsers: false`.
+  `rootless-build` (`.gitea/workflows/image-build.yaml`). The job installs
+  RootlessKit at `/usr/bin/rootlesskit` so Ubuntu's `rootlesskit` profile
+  attaches, then builds as uid 1000. Those jobs do not log in to Harbor
+  and do not push. The job stays unprivileged and has no Docker socket. The later isolation path is CRI-O 1.37 `hostUsers: false`.
   The CLI has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its
   sha256 by hand from `https://cursor.com/install`, at least 48h after its
   release, and check the tarball hash from a second network (not the one that
@@ -381,11 +382,13 @@ configs, recipes, and prompts do not belong in this repo.
   - `gitea-actions-rootless` (`actions-rootless-values.yaml` on top of
     `actions-values.yaml`): label `rootless-build`, 1 slot, jobs get no
     Docker socket (`docker_host: "-"`) and stay unprivileged. Runner config
-    sets seccomp and system paths unconfined, and AppArmor profile
-    `gitea-rootless-build`. On medium workers, `configure-os` sets
-    `kernel.apparmor_restrict_unprivileged_unconfined=1` and loads that
-    profile (`ansible-playbook run.yaml --tags apparmor`) before Argo
-    syncs this runner config. It prefers its own medium node and may
+    sets seccomp, AppArmor, and system paths unconfined so rootless
+    BuildKit can create a user namespace. The image build installs
+    RootlessKit at `/usr/bin/rootlesskit`; that path needs no host change.
+    `ansible-playbook run.yaml --tags apparmor` removes the unused
+    rootless-build profile and restores
+    `kernel.apparmor_restrict_unprivileged_unconfined=0` where the old
+    sysctl file exists. It prefers its own medium node and may
     share one with the default or docker runner, not the build runner.
     Only `image-build.yaml` uses this label;
     `scripts/check-runner-labels.py` fails pr-checks otherwise. The token is

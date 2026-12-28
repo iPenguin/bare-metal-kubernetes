@@ -1,39 +1,66 @@
 ---
 
-# Medium workers only. Restrict profile switches before loading the profile.
-- name: Restrict unprivileged unconfined AppArmor profile switches
-  ansible.posix.sysctl:
-    name: kernel.apparmor_restrict_unprivileged_unconfined
-    value: "1"
-    sysctl_file: /etc/sysctl.d/apparmor-unconfined.conf
-    sysctl_set: true
-    state: present
-    reload: true
-  when: inventory_hostname in groups['medium_workers']
+# Remove the unused rootless-build profile and sysctl from earlier deploys.
+- name: Check for the unused rootless build AppArmor profile
+  ansible.builtin.stat:
+    path: /etc/apparmor.d/gitea-rootless-build
+  register: unused_rootless_build_profile
 
-- name: Install the rootless build AppArmor profile
-  ansible.builtin.copy:
-    src: gitea-rootless-build
-    dest: /etc/apparmor.d/gitea-rootless-build
-    owner: root
-    group: root
-    mode: "0644"
-  register: rootless_build_apparmor_profile
-  when: inventory_hostname in groups['medium_workers']
+- name: Check for the unused AppArmor sysctl file
+  ansible.builtin.stat:
+    path: /etc/sysctl.d/apparmor-unconfined.conf
+  register: unused_apparmor_sysctl
 
 - name: Read loaded AppArmor profiles
   ansible.builtin.command:
     cmd: cat /sys/kernel/security/apparmor/profiles
-  register: apparmor_profiles
+  register: loaded_apparmor_profiles
   changed_when: false
   failed_when: false
   check_mode: false
-  when: inventory_hostname in groups['medium_workers']
+  when: unused_rootless_build_profile.stat.exists
 
-- name: Load the rootless build AppArmor profile
+- name: Unload the unused rootless build AppArmor profile
   ansible.builtin.command:
-    cmd: apparmor_parser -r -W /etc/apparmor.d/gitea-rootless-build
+    cmd: apparmor_parser -R /etc/apparmor.d/gitea-rootless-build
   when:
-    - inventory_hostname in groups['medium_workers']
-    - rootless_build_apparmor_profile is changed or ('gitea-rootless-build' not in (apparmor_profiles.stdout | default('')))
+    - unused_rootless_build_profile.stat.exists
+    - not ansible_check_mode
+    - "'gitea-rootless-build' in (loaded_apparmor_profiles.stdout | default(''))"
+  changed_when: true
+
+- name: Record the profile unload in check mode
+  ansible.builtin.set_fact:
+    unused_rootless_build_profile_unload: true
+  when:
+    - ansible_check_mode
+    - unused_rootless_build_profile.stat.exists
+  changed_when: true
+
+- name: Remove the unused rootless build AppArmor profile
+  ansible.builtin.file:
+    path: /etc/apparmor.d/gitea-rootless-build
+    state: absent
+  when: unused_rootless_build_profile.stat.exists
+
+- name: Remove the unused AppArmor sysctl file
+  ansible.builtin.file:
+    path: /etc/sysctl.d/apparmor-unconfined.conf
+    state: absent
+  when: unused_apparmor_sysctl.stat.exists
+
+- name: Restore the previous unconfined AppArmor sysctl
+  ansible.builtin.command:
+    cmd: sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0
+  when:
+    - unused_apparmor_sysctl.stat.exists
+    - not ansible_check_mode
+  changed_when: true
+
+- name: Record the sysctl restore in check mode
+  ansible.builtin.set_fact:
+    unused_apparmor_sysctl_restore: true
+  when:
+    - ansible_check_mode
+    - unused_apparmor_sysctl.stat.exists
   changed_when: true

@@ -16,13 +16,6 @@ all:
             w3.clt.milco.casa:
             w4.clt.milco.casa:
             w5.clt.milco.casa:
-    # Medium workers, including w4. w5 is high.
-    medium_workers:
-      hosts:
-        w1.clt.milco.casa:
-        w2.clt.milco.casa:
-        w3.clt.milco.casa:
-        w4.clt.milco.casa:
     openwrt:
       children:
         router:
