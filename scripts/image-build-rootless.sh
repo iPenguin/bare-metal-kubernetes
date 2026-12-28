@@ -31,6 +31,11 @@ install_rootlesskit() {
 
 if [ "$(id -u)" -eq 0 ]; then
   test -n "${ROOTLESSKIT_VERSION}" && test -n "${ROOTLESSKIT_SHA256}"
+  # RootlessKit uses newuidmap for the subuid range written below.
+  if ! command -v newuidmap >/dev/null; then
+    apt-get update
+    apt-get install -y --no-install-recommends uidmap
+  fi
   install_rootlesskit
   if getent passwd 1000 >/dev/null; then
     build_user=$(getent passwd 1000 | cut -d: -f1)
