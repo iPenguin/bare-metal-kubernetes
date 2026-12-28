@@ -185,7 +185,8 @@ that checkout.
   BuildKit `v0.35.2` and RootlessKit `v3.4.0` release tarballs on
   `rootless-build` (`.gitea/workflows/image-build.yaml`). The job installs
   RootlessKit at `/usr/bin/rootlesskit` so Ubuntu's `rootlesskit` profile
-  attaches, then builds as uid 1000. Those jobs do not log in to Harbor
+  attaches, then builds as uid 1000. `newuidmap` and `newgidmap` use file
+  capabilities instead of setuid. Those jobs do not log in to Harbor
   and do not push. The job stays unprivileged and has no Docker socket. The later isolation path is CRI-O 1.37 `hostUsers: false`.
   The CLI has no versioned release feed; bump `CURSOR_AGENT_VERSION` and its
   sha256 by hand from `https://cursor.com/install`, at least 48h after its

@@ -35,6 +35,10 @@ if [ "$(id -u)" -eq 0 ]; then
     apt-get update
     apt-get install -y --no-install-recommends uidmap
   fi
+  # setuid-root newuidmap lacks CAP_SYS_ADMIN over the new user namespace.
+  chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap
+  setcap cap_setuid=ep /usr/bin/newuidmap
+  setcap cap_setgid=ep /usr/bin/newgidmap
   install_rootlesskit
   if getent passwd 1000 >/dev/null; then
     build_user=$(getent passwd 1000 | cut -d: -f1)
