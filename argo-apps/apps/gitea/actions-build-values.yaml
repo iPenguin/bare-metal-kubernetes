@@ -18,6 +18,36 @@ postExtraInitContainers:
         mountPath: /tools
 
 statefulset:
+  # Harbor push jobs run here. Keep this pod off the rootless runner's node
+  # in both directions: this rule matches placement=shared, and the rootless
+  # runner requires a node without actions-runner-role=build.
+  labels:
+    clt.milco.casa/actions-runner-role: build
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: clt.milco.casa/node-performance
+                operator: In
+                values: ["medium"]
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: nvidia.com/gpu.present
+                operator: NotIn
+                values: ["true"]
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              clt.milco.casa/actions-runner-placement: exclusive
+          topologyKey: kubernetes.io/hostname
+        - labelSelector:
+            matchLabels:
+              clt.milco.casa/actions-runner-placement: shared
+          topologyKey: kubernetes.io/hostname
   # Replaces the base list, so docker-data is repeated.
   extraVolumes:
     - name: docker-data
