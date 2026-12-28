@@ -85,6 +85,31 @@
 - Pulls need egress to `registry.ollama.ai` and one Cloudflare R2 host; both are
   named in the CiliumNetworkPolicy.
 
+## Gitea repo setup
+
+`gitea-repo-setup.yaml` creates one private `homelab` repo. It reads
+branch protection and commit-signing key fingerprints from
+`bare-metal-kubernetes` and stops before any write if that read fails.
+New repos use `main`, allow merge, squash, and rebase, delete the branch
+after merge, and require one approval plus signed commits. Direct pushes
+to `main` are off. Teams added by default are Bots, Renovate, and
+AgentBox. Owners already has every repo. Approvers and Fixup are not
+added. If the default branch has no protection rule, `main` is protected
+with Owners first. Teams are added after that, then the rule is updated
+to its final form. If the run fails, teams added by that run are removed. `renovate/**` accepts pushes only from Renovate. A new repo has
+no required checks. After adding a pull-request workflow, rerun with
+`-e gitea_update=true`. Check names use the Gitea form
+`workflow / job (pull_request)`. Deploy keys are not copied. The
+playbook refuses an existing repo unless `gitea_update=true`, and it
+always refuses `homelab-ops`.
+
+```
+GITEA_TOKEN=... ansible-playbook gitea-repo-setup.yaml -e repo=NAME --check --diff
+```
+
+Run it with an admin token over HTTPS. The reference repo is not
+modified, and existing team access is left in place.
+
 ## Homelab ops
 
 Manual `workflow_dispatch` jobs on runner label `homelab-ops`, namespace

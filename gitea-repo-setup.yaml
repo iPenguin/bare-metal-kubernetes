@@ -1,0 +1,54 @@
+# Create or update one homelab Gitea repo. BrianM runs this with his admin token.
+#   GITEA_TOKEN=... ansible-playbook gitea-repo-setup.yaml -e repo=NAME --check --diff
+# The token stays in the environment. This playbook does not use vault data.
+---
+- name: Set up a Gitea repository
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars:
+    gitea_repo: "{{ repo | default('') }}"
+    gitea_setup_args:
+      - --repo
+      - "{{ gitea_repo }}"
+      - --branch
+      - "{{ gitea_default_branch | default('main') }}"
+      - --teams
+      - "{{ gitea_teams | default('Bots,Renovate,AgentBox') }}"
+      - --approvals
+      - "{{ gitea_required_approvals | default(1) }}"
+      - --checks
+      - "{{ gitea_status_checks | default('auto') }}"
+      - --private
+      - "{{ gitea_private | default('true') }}"
+      - --update
+      - "{{ gitea_update | default('false') }}"
+  tasks:
+    - name: Require a repository name
+      ansible.builtin.assert:
+        that:
+          - gitea_repo | length > 0
+        fail_msg: Pass -e repo=NAME.
+
+    - name: Require an admin token
+      ansible.builtin.assert:
+        that:
+          - lookup('env', 'GITEA_TOKEN') | length > 0
+        fail_msg: Set GITEA_TOKEN to an admin token.
+      no_log: true
+
+    - name: Configure the repository
+      ansible.builtin.command:
+        argv: "{{ [ansible_playbook_python, playbook_dir ~ '/scripts/gitea_repo_setup.py'] + gitea_setup_args + (['--check'] if ansible_check_mode else []) }}"
+      environment:
+        GITEA_TOKEN: "{{ lookup('env', 'GITEA_TOKEN') }}"
+        GITEA_URL: "{{ gitea_url | default(lookup('env', 'GITEA_URL') | default('https://git.clt.milco.casa', true), true) }}"
+      register: gitea_setup
+      changed_when: "'no changes' not in gitea_setup.stdout"
+      check_mode: false
+      no_log: false
+
+    - name: Show the setup result
+      ansible.builtin.debug:
+        var: gitea_setup.stdout_lines
