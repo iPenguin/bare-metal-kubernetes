@@ -38,8 +38,10 @@ SSH is not forwarded from the WAN; connect over WireGuard. `configure-os` instal
 `/etc/ssh/sshd_config.d/10-hardening.conf`: keys only, no root login, and
 `AllowUsers` from `sshd_allow_users` (default: the `remote_users` accounts).
 `ansible-playbook run.yaml --tags sshd` applies only that part of `configure-os`.
-`ansible-playbook run.yaml --tags apparmor` loads the rootless BuildKit
-AppArmor profile on medium workers before that runner config syncs.
+`ansible-playbook run.yaml --tags apparmor` sets
+`kernel.apparmor_restrict_unprivileged_unconfined=1` and loads the
+rootless BuildKit AppArmor profile on medium workers before that runner
+config syncs.
 
 ## Router egress
 

@@ -1,6 +1,16 @@
 ---
 
-# Medium workers only. Load before the rootless runner selects this profile.
+# Medium workers only. Restrict profile switches before loading the profile.
+- name: Restrict unprivileged unconfined AppArmor profile switches
+  ansible.posix.sysctl:
+    name: kernel.apparmor_restrict_unprivileged_unconfined
+    value: "1"
+    sysctl_file: /etc/sysctl.d/apparmor-unconfined.conf
+    sysctl_set: true
+    state: present
+    reload: true
+  when: inventory_hostname in groups['medium_workers']
+
 - name: Install the rootless build AppArmor profile
   ansible.builtin.copy:
     src: gitea-rootless-build
