@@ -16,6 +16,42 @@ postExtraInitContainers:
         mountPath: /tools
 
 statefulset:
+  # Not selected by the exclusive runners' required anti-affinity.
+  labels:
+    clt.milco.casa/actions-runner-placement: shared
+  # Helm merges maps, so repeat node affinity. Required anti-affinity keeps
+  # this pod off the build runner, which receives Harbor push credentials.
+  # It may share a node with the default or docker runner. Prefer a medium
+  # node with no other runner. No tolerations. Temporary while w4 is down:
+  # revert this sharing and reschedule this runner once w4 returns.
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: clt.milco.casa/node-performance
+                operator: In
+                values: ["medium"]
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          preference:
+            matchExpressions:
+              - key: nvidia.com/gpu.present
+                operator: NotIn
+                values: ["true"]
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              clt.milco.casa/actions-runner-role: build
+          topologyKey: kubernetes.io/hostname
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: actions-runner
+            topologyKey: kubernetes.io/hostname
   # Replaces the base list, so docker-data is repeated.
   extraVolumes:
     - name: docker-data

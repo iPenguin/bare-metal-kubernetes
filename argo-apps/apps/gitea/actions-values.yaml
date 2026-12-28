@@ -29,8 +29,21 @@ statefulset:
     size: 5Gi
 
   # Medium workers only (no control plane). Prefer non-GPU nodes; fall back
-  # to a GPU medium worker if needed. Never two runner pods on one node, so
-  # a dind escape from one runner can't reach another.
+  # to a GPU medium worker if needed.
+  # placement=exclusive marks the default, build, and docker runners. Their
+  # required anti-affinity matches that label only, so those three stay off
+  # each other's nodes. The rootless runner sets placement=shared and is not
+  # selected, so it may share a node with the default or docker runner.
+  # actions-build-values.yaml adds a required rule against placement=shared.
+  # Anti-affinity is symmetric: a required rule on
+  # app.kubernetes.io/name=actions-runner would also keep the rootless pod
+  # off every node that already runs one of these runners. That name label
+  # stays, because the chart selector and the CiliumNetworkPolicy use it.
+  # Temporary while w4 is down. Revert the shared placement and reschedule
+  # the rootless runner once w4 returns; anti-affinity does not move a pod
+  # that is already running.
+  labels:
+    clt.milco.casa/actions-runner-placement: exclusive
   affinity:
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
@@ -50,7 +63,7 @@ statefulset:
       requiredDuringSchedulingIgnoredDuringExecution:
         - labelSelector:
             matchLabels:
-              app.kubernetes.io/name: actions-runner
+              clt.milco.casa/actions-runner-placement: exclusive
           topologyKey: kubernetes.io/hostname
 
   # docker's image/build storage for the dind sidecar; CUDA image builds need several GB
