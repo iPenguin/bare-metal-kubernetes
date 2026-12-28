@@ -31,11 +31,6 @@ install_rootlesskit() {
 
 if [ "$(id -u)" -eq 0 ]; then
   test -n "${ROOTLESSKIT_VERSION}" && test -n "${ROOTLESSKIT_SHA256}"
-  # RootlessKit uses newuidmap for the subuid range written below.
-  if ! command -v newuidmap >/dev/null; then
-    apt-get update
-    apt-get install -y --no-install-recommends uidmap
-  fi
   install_rootlesskit
   if getent passwd 1000 >/dev/null; then
     build_user=$(getent passwd 1000 | cut -d: -f1)
@@ -43,8 +38,9 @@ if [ "$(id -u)" -eq 0 ]; then
     useradd --uid 1000 --user-group --create-home buildkit
     build_user=buildkit
   fi
-  grep -q "^${build_user}:" /etc/subuid || echo "${build_user}:100000:65536" >> /etc/subuid
-  grep -q "^${build_user}:" /etc/subgid || echo "${build_user}:100000:65536" >> /etc/subgid
+  # RootlessKit calls newuidmap when a subuid range exists, and newuidmap
+  # cannot write uid_map in this job container. A single UID mapping is enough.
+  sed -i "/^${build_user}:/d" /etc/subuid /etc/subgid
   chown -R "${build_user}:${build_user}" "$GITHUB_WORKSPACE"
   exec runuser -u "$build_user" -- env \
     BUILDKIT_VERSION="$BUILDKIT_VERSION" \
@@ -81,8 +77,6 @@ tar -xzf "$work/buildkit.tgz" -C "$work"
 export PATH="$work/bin:$work:$PATH"
 export XDG_RUNTIME_DIR="$work/run"
 mkdir -p "$XDG_RUNTIME_DIR"
-id
-grep "^$(id -un):" /etc/subuid /etc/subgid || true
 "$rootlesskit_bin" --net=host buildkitd --oci-worker-no-process-sandbox --addr "unix://$XDG_RUNTIME_DIR/buildkitd.sock" &
 daemon_pid=$!
 trap 'kill "$daemon_pid" 2>/dev/null || true; rm -rf "$work"' EXIT
