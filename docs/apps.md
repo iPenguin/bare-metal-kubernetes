@@ -327,10 +327,15 @@ configs, recipes, and prompts do not belong in this repo.
   Set `valkey.global.valkey.password` to empty so the parent chart does not
   bake its default into `gitea-inline-config`.
 - Actions runners: four releases of the `actions` chart, each with its own
-  dind and a 50Gi `docker-data` emptyDir. Each runs on its own medium
-  worker (required pod anti-affinity) and has CPU and memory limits.
-  Placement prefers non-GPU nodes and falls back to a GPU medium worker
-  when one is out.
+  dind and a 50Gi `docker-data` emptyDir. Each has CPU and memory limits
+  and stays on medium workers. Placement prefers non-GPU nodes and falls
+  back to a GPU medium worker when one is out. The default, build, and
+  docker runners use required pod anti-affinity on
+  `clt.milco.casa/actions-runner-placement=exclusive`, so those three stay
+  on separate nodes. The rootless runner is labeled `shared`, prefers a
+  medium node with no other runner, and can share a node when every
+  schedulable medium worker already runs a runner. It has no extra
+  tolerations.
   - `gitea-actions` (`actions-values.yaml`): global token, labels `ubuntu-*`,
     4 slots. It runs PR jobs, so jobs get no Docker socket (`docker_host: "-"`)
     and can't use `docker build` or `docker run`. Jobs keep default seccomp,
@@ -349,7 +354,8 @@ configs, recipes, and prompts do not belong in this repo.
     `actions-values.yaml`): label `rootless-build`, 1 slot, jobs get no
     Docker socket (`docker_host: "-"`) and stay unprivileged. Runner config
     sets seccomp, AppArmor, and system paths unconfined so rootless BuildKit
-    can create a user namespace. Only `image-build.yaml` uses this label;
+    can create a user namespace. It prefers its own medium node and may
+    share one with another runner. Only `image-build.yaml` uses this label;
     `scripts/check-runner-labels.py` fails pr-checks otherwise. The token is
     repo-scoped to `homelab/bare-metal-kubernetes`. Mint it in the repo's
     Settings > Actions > Runners and store it in OpenBao at
