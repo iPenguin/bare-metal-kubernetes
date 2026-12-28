@@ -131,6 +131,12 @@
   tags:
     - sshd
 
+# --tags apparmor loads only this profile.
+- name: Load the rootless build AppArmor profile
+  ansible.builtin.import_tasks: apparmor.yaml
+  tags:
+    - apparmor
+
 - name: Set the timezone
   community.general.timezone:
     name: "{{ timezone }}"

@@ -1,8 +1,8 @@
 # Release gitea-actions-rootless, layered on actions-values.yaml. Registered to
 # homelab/bare-metal-kubernetes only, with the single label rootless-build, for
 # pull request image builds. Jobs get no Docker socket. Runner config sets
-# seccomp, AppArmor, and system paths unconfined so rootless BuildKit can
-# create a user namespace. Those flags stay off the default ubuntu-* runner.
+# seccomp and system paths unconfined, and AppArmor profile
+# gitea-rootless-build. Load that host profile before this config syncs.
 existingSecret: gitea-runner-rootless-token
 existingSecretKey: token
 
@@ -95,7 +95,7 @@ statefulset:
         privileged: false
         # Runner-level only. Workflow container.options cannot set these while
         # privileged is false.
-        options: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined
+        options: --security-opt seccomp=unconfined --security-opt apparmor=gitea-rootless-build --security-opt systempaths=unconfined
         valid_volumes: []
         force_pull: true
 
