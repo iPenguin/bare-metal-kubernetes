@@ -131,8 +131,8 @@
   tags:
     - sshd
 
-# --tags apparmor loads only this profile.
-- name: Load the rootless build AppArmor profile
+# --tags apparmor removes the unused rootless-build host settings.
+- name: Remove unused rootless build AppArmor settings
   ansible.builtin.import_tasks: apparmor.yaml
   tags:
     - apparmor
