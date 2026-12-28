@@ -36,6 +36,7 @@
     - configure-os
     - controllers
     - workers
+    - apparmor
   roles:
     - role: configure-os
 

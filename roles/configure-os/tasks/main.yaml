@@ -131,6 +131,12 @@
   tags:
     - sshd
 
+# Static import so --tags apparmor loads the profile without a full OS run.
+- name: Load the rootless build AppArmor profile
+  ansible.builtin.import_tasks: apparmor.yaml
+  tags:
+    - apparmor
+
 - name: Set the timezone
   community.general.timezone:
     name: "{{ timezone }}"
