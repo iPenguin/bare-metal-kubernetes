@@ -131,7 +131,7 @@
   tags:
     - sshd
 
-# Static import so --tags apparmor loads the profile without a full OS run.
+# --tags apparmor loads only this profile.
 - name: Load the rootless build AppArmor profile
   ansible.builtin.import_tasks: apparmor.yaml
   tags:

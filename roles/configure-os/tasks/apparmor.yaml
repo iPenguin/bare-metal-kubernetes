@@ -1,8 +1,6 @@
 ---
 
-# Load this profile on every medium worker before the rootless runner
-# starts using apparmor=gitea-rootless-build. Docker-in-Docker applies
-# that name to the job container; the profile lives in the host kernel.
+# Medium workers only. Load before the rootless runner selects this profile.
 - name: Install the rootless build AppArmor profile
   ansible.builtin.copy:
     src: gitea-rootless-build

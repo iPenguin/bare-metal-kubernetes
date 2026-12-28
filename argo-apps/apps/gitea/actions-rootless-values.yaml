@@ -2,9 +2,7 @@
 # homelab/bare-metal-kubernetes only, with the single label rootless-build, for
 # pull request image builds. Jobs get no Docker socket. Runner config sets
 # seccomp and system paths unconfined, and AppArmor profile
-# gitea-rootless-build, so rootless BuildKit can create a user namespace.
-# Those flags stay off the default ubuntu-* runner. Load the host profile
-# on medium workers before this config syncs.
+# gitea-rootless-build. Load that host profile before this config syncs.
 existingSecret: gitea-runner-rootless-token
 existingSecretKey: token
 

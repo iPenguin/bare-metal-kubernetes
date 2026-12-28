@@ -16,8 +16,7 @@ all:
             w3.clt.milco.casa:
             w4.clt.milco.casa:
             w5.clt.milco.casa:
-    # Nodes labeled clt.milco.casa/node-performance=medium. The rootless
-    # runner schedules only here. w5 is high and is not in this group.
+    # Medium workers, including w4. w5 is high.
     medium_workers:
       hosts:
         w1.clt.milco.casa:

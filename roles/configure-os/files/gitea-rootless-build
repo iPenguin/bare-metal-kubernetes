@@ -1,8 +1,6 @@
-# Named AppArmor profile for rootless BuildKit job containers.
-# No attachment path: the container runtime selects it by name.
-# flags=(unconfined) matches Ubuntu's rootlesskit profile. The userns rule
-# lets a downloaded rootlesskit binary create a user namespace while
-# kernel.apparmor_restrict_unprivileged_userns stays enabled.
+# Rootless BuildKit job containers. Selected by name, not by path.
+abi <abi/4.0>,
+
 profile gitea-rootless-build flags=(unconfined) {
   userns,
 }
