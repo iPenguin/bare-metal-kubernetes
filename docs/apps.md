@@ -452,7 +452,9 @@ configs, recipes, and prompts do not belong in this repo.
     `io.kubernetes.cri-o.Devices: "/dev/net/tun"`. CRI-O adds that device
     to every container in the pod; only dind needs it, for slirp4netns.
     Run `ansible-playbook run.yaml --tags crun-tun` before Argo syncs
-    these pods. The gitea
+    these pods. ValidatingAdmissionPolicy `crun-tun-projects-runners`
+    rejects any other pod that sets RuntimeClass `crun-tun` or the
+    Devices annotation. The gitea
     namespace has no Pod Security label, which is why admission allows
     the pod. The CronJob runs every
     minute with `concurrencyPolicy: Forbid`. Each pod starts dind as a

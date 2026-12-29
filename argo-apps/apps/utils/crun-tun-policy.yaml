@@ -1,0 +1,37 @@
+---
+# Only the projects runners may use RuntimeClass crun-tun or the CRI-O
+# Devices annotation. Those two together can pass a host device into the
+# pod. The allowed pods are in namespace gitea and labeled
+# app.kubernetes.io/name=actions-runner-projects. Missing runtimeClassName,
+# annotations, or labels are treated as unset.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: crun-tun-projects-runners
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['']
+        apiVersions: ['v1']
+        operations: ['CREATE', 'UPDATE']
+        resources: ['pods']
+  validations:
+    - expression: >-
+        !(
+          (has(object.spec.runtimeClassName) &&
+          object.spec.runtimeClassName == 'crun-tun') ||
+          (has(object.metadata.annotations) &&
+          'io.kubernetes.cri-o.Devices' in object.metadata.annotations)
+        ) ||
+        (
+          request.namespace == 'gitea' &&
+          has(object.metadata.labels) &&
+          'app.kubernetes.io/name' in object.metadata.labels &&
+          object.metadata.labels['app.kubernetes.io/name'] ==
+          'actions-runner-projects'
+        )
+      message: >-
+        RuntimeClass crun-tun and annotation io.kubernetes.cri-o.Devices
+        are limited to gitea pods labeled
+        app.kubernetes.io/name=actions-runner-projects.
