@@ -27,15 +27,16 @@ data:
   dind.sh: |
     #!/bin/sh
     # Fresh emptyDir per CronJob pod. Only the unix socket is opened.
+    # The mount is root-owned, so dockerd uses a subdirectory owned by uid 1000.
     # --pidns isolates dockerd from the runner PID namespace.
     # MTU 1400 matches the chart runners on Cilium.
     set -eu
-    mkdir -p /var/lib/docker /run/user/1000
+    mkdir -p /var/lib/docker/data /run/user/1000
     export DOCKERD_ROOTLESS_ROOTLESSKIT_MTU=1400
     export DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS="--pidns"
     exec dockerd-entrypoint.sh dockerd \
       --host=unix:///run/user/1000/docker.sock \
-      --data-root=/var/lib/docker \
+      --data-root=/var/lib/docker/data \
       --mtu=1400
   runner.sh: |
     #!/bin/sh
