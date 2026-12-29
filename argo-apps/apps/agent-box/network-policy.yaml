@@ -80,6 +80,13 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
+          # SNI only. A Gitea SNI with another Host header still reaches shared Traefik TLS; closing that needs a per-router TLS option or a Gitea-only entrypoint.
+          serverNames:
+            - git.clt.milco.casa
+            - harbor.clt.milco.casa
+            - minio-local.clt.milco.casa
+            - bao.clt.milco.casa
+            - sso.clt.milco.casa
     - toEntities:
         - kube-apiserver
       toPorts:
