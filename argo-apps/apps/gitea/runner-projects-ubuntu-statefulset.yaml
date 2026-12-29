@@ -7,7 +7,8 @@
 # admission allows this pod.
 # Dind-only relaxations:
 # - allowPrivilegeEscalation, so newuidmap can write the user namespace map
-# - seccomp Unconfined and AppArmor Unconfined, so nested mounts are allowed
+# - seccomp Unconfined, so nested mounts are allowed
+# - AppArmor profile rootlesskit, so the nested user namespace is allowed
 # - procMount Unmasked, so nested runc can mount /proc
 apiVersion: apps/v1
 kind: StatefulSet
@@ -74,7 +75,8 @@ spec:
             seccompProfile:
               type: Unconfined
             appArmorProfile:
-              type: Unconfined
+              type: Localhost
+              localhostProfile: rootlesskit
             procMount: Unmasked
           startupProbe:
             exec:

@@ -437,10 +437,12 @@ configs, recipes, and prompts do not belong in this repo.
     `unix:///run/user/1000/docker.sock`. Chart 0.1.4 hardcodes privileged
     dind, so this runner is not that chart. Not gVisor: rootless dockerd
     under runsc does not support the bridge networks. The dind container
-    alone sets seccomp and AppArmor Unconfined, `procMount: Unmasked`,
+    alone sets seccomp Unconfined, `procMount: Unmasked`,
     and `allowPrivilegeEscalation`. Those relaxations are acceptable only
-    with `hostUsers: false`. The gitea namespace has no Pod Security
-    label, which is why admission allows the pod. The CronJob runs every
+    with `hostUsers: false`. The dind sidecars use Ubuntu's `rootlesskit`
+    AppArmor profile so the nested user namespace is allowed. The gitea
+    namespace has no Pod Security label, which is why admission allows
+    the pod. The CronJob runs every
     minute with `concurrencyPolicy: Forbid`. Each pod starts dind as a
     native sidecar, registers with `gitea-runner register --ephemeral
     --token-file` from a read-only Secret mount, runs one job, and exits.
