@@ -322,7 +322,10 @@ repo into `/workspace/<repo>` on demand. Git commits as `svc_projectbox`.
 collaborator rights, and its signing key must not be on any homelab account.
 Egress is DNS for `git.clt.milco.casa`, the Grok Build worker hosts, and
 the Go module hosts, Gitea through Traefik on 8443 with SNI
-`git.clt.milco.casa`, and those hosts on 443. No ingress.
+`git.clt.milco.casa`, and those hosts on 443. No ingress. This is not an
+exfiltration barrier: `toFQDNs` on `storage.googleapis.com` and the S3
+hosts allows the resolved IPs, which other tenants' buckets share, and
+Gitea itself accepts pushes.
 The Go image is `images/project-box`, FROM the pinned agent-box image,
 with Go `project_box_go_version`. The StatefulSet stays on the agent-box
 image until a project-box build prints a digest. gopls, govulncheck, and

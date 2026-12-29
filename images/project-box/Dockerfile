@@ -27,7 +27,8 @@ ENV PATH="/usr/local/go/bin:${PATH}" \
     GOCACHE=/workspace/.cache/go-build \
     GOFLAGS=-modcacherw \
     GOPROXY=https://proxy.golang.org \
-    GOSUMDB=sum.golang.org
+    GOSUMDB=sum.golang.org \
+    GOPRIVATE=git.clt.milco.casa
 
 USER 10001
 WORKDIR /workspace
