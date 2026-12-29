@@ -47,6 +47,9 @@ spec:
         - ports:
             - port: "8443"
               protocol: TCP
+          # SNI only. A Gitea SNI with another Host header still reaches shared Traefik TLS; closing that needs a per-router TLS option or a Gitea-only entrypoint.
+          serverNames:
+            - git.clt.milco.casa
     - toFQDNs:
         - matchName: api2.cursor.sh
         - matchName: api2direct.cursor.sh
