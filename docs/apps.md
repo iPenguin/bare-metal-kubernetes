@@ -339,6 +339,11 @@ Bootstrap, once, outside this repo:
 Repo grants: a team with branch write only on granted project repos.
 Protect `main`, require signed commits and approvals, and deny bot pushes
 to `main`. Adding a project repo is a Gitea grant, not a change here.
+On a granted repo, secret-bearing workflows run only on `main`, tags, or
+`workflow_dispatch`, never on `push` to other branches or on `pull_request`
+from bot branches. Granted repos have no deploy-capable runners and no org
+secrets. `svc_projectbox` and its team stay off the approval and merge
+whitelists, so its approvals don't count.
 
 A project whose files live on another computer can work on this worker,
 or sync a git bundle or branch through the worker and push from there.
