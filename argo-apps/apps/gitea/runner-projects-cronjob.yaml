@@ -131,6 +131,8 @@ spec:
                   value: unix:///run/user/1000/docker.sock
                 - name: TZ
                   value: America/New_York
+                - name: HOME
+                  value: /data
               securityContext:
                 allowPrivilegeEscalation: false
                 privileged: false
