@@ -1,12 +1,13 @@
-# Projects-org runner. Not the actions chart: chart 0.1.4 hardcodes
-# privileged dind. This pod uses rootless DinD and stays unprivileged.
-# Not gVisor: rootless dockerd under runsc needs unsafe flags and does not
-# support the bridge networks this runner must offer.
-# Rootless dockerd needs these on the dind container only:
-# - allowPrivilegeEscalation, so newuidmap can set the user namespace map
+# projects-docker runner. Not the actions chart: chart 0.1.4 hardcodes
+# privileged dind. Not gVisor: rootless dockerd under runsc does not support
+# the bridge networks this runner must offer.
+# hostUsers: false is required. The dind relaxations below are acceptable
+# only with it. The gitea namespace has no Pod Security label, which is why
+# admission allows this pod.
+# Dind-only relaxations:
+# - allowPrivilegeEscalation, so newuidmap can write the user namespace map
 # - seccomp Unconfined and AppArmor Unconfined, so nested mounts are allowed
-# - procMount Unmasked, so nested runc can mount /proc; Kubernetes requires
-#   hostUsers false for Unmasked
+# - procMount Unmasked, so nested runc can mount /proc
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -20,14 +21,17 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: actions-runner-projects
+      app.kubernetes.io/component: projects-docker
   template:
     metadata:
       labels:
         app.kubernetes.io/name: actions-runner-projects
+        app.kubernetes.io/component: projects-docker
     spec:
       serviceAccountName: gitea-actions-projects
       automountServiceAccountToken: false
       hostUsers: false
+      shareProcessNamespace: true
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -67,8 +71,7 @@ spec:
         - name: dind
           image: docker.io/library/docker:29.10.2-dind-rootless@sha256:e56c5ebc87cf108b571f65b11955793eeeda593c7ef40565e368a222c28f9ad9
           restartPolicy: Always
-          args:
-            - --data-root=/var/lib/docker
+          command: ["/bin/sh", "/scripts/dind.sh"]
           env:
             - name: DOCKER_TLS_CERTDIR
               value: ""
@@ -99,13 +102,25 @@ spec:
               memory: 8Gi
               ephemeral-storage: 40Gi
           volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
             - name: docker-socket
               mountPath: /run/user/1000
             - name: docker-data
               mountPath: /var/lib/docker
+            - name: subid
+              mountPath: /etc/subuid
+              subPath: subuid
+              readOnly: true
+            - name: subid
+              mountPath: /etc/subgid
+              subPath: subgid
+              readOnly: true
       containers:
         - name: runner
           image: docker.gitea.com/runner:3.5.0@sha256:66b7da94dc7dcadb2e076bec6928221336a9a637196399281c4b766fe1288242
+          command: ["/bin/sh", "/scripts/runner.sh"]
           workingDir: /data
           env:
             - name: GITEA_INSTANCE_URL
@@ -115,10 +130,12 @@ spec:
                 secretKeyRef:
                   name: gitea-runner-projects-token  # pragma: allowlist secret
                   key: token
+            - name: GITEA_RUNNER_EPHEMERAL
+              value: "1"
             - name: CONFIG_FILE
               value: /runner/config.yaml
             - name: DOCKER_HOST
-              value: unix:///var/run/docker.sock
+              value: unix:///run/user/1000/docker.sock
             - name: TZ
               value: America/New_York
           securityContext:
@@ -138,28 +155,27 @@ spec:
               memory: 512Mi
               ephemeral-storage: 2Gi
           volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
             - name: runner-config
               mountPath: /runner/config.yaml
               subPath: config.yaml
-            - name: post-task
-              mountPath: /post-task
-              readOnly: true
-            - name: runner-tools
-              mountPath: /tools
-              readOnly: true
             - name: docker-socket
-              mountPath: /var/run/docker.sock
-              subPath: docker.sock
+              mountPath: /run/user/1000
             - name: data
               mountPath: /data
       volumes:
-        - name: runner-config
-          configMap:
-            name: gitea-actions-projects
-        - name: post-task
+        - name: scripts
           configMap:
             name: gitea-actions-projects
             defaultMode: 365
+        - name: runner-config
+          configMap:
+            name: gitea-actions-projects
+        - name: subid
+          configMap:
+            name: gitea-actions-projects-subid
         - name: runner-tools
           emptyDir:
             sizeLimit: 256Mi

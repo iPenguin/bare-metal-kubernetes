@@ -38,6 +38,9 @@
       "managerFilePatterns": [
         "/^argo-apps/apps/gitea/actions(-[a-z-]+)?-values\\.yaml$/",
         "/^argo-apps/apps/gitea/runner-projects-statefulset\\.yaml$/",
+        "/^argo-apps/apps/gitea/runner-projects-ubuntu-statefulset\\.yaml$/",
+        "/^argo-apps/apps/gitea/runner-projects-configmap\\.yaml$/",
+        "/^argo-apps/apps/gitea/runner-projects-ubuntu-configmap\\.yaml$/",
         "/^argo-apps/apps/homelab-ops/runner\\.yaml$/"
       ],
       "matchStrings": [

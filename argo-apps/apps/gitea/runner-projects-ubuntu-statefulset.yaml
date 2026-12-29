@@ -1,0 +1,78 @@
+# Projects ubuntu-* runner. No dind sidecar and no Docker socket.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gitea-actions-projects-ubuntu
+  namespace: gitea
+  labels:
+    app.kubernetes.io/name: actions-runner-projects
+spec:
+  replicas: 1
+  serviceName: gitea-actions-projects-ubuntu
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: actions-runner-projects
+      app.kubernetes.io/component: projects-ubuntu
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: actions-runner-projects
+        app.kubernetes.io/component: projects-ubuntu
+    spec:
+      serviceAccountName: gitea-actions-projects
+      automountServiceAccountToken: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: clt.milco.casa/node-performance
+                    operator: In
+                    values: ["medium"]
+      containers:
+        - name: runner
+          image: docker.gitea.com/runner:3.5.0@sha256:66b7da94dc7dcadb2e076bec6928221336a9a637196399281c4b766fe1288242
+          workingDir: /data
+          env:
+            - name: GITEA_INSTANCE_URL
+              value: https://git.clt.milco.casa
+            - name: GITEA_RUNNER_REGISTRATION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gitea-runner-projects-token  # pragma: allowlist secret
+                  key: token
+            - name: CONFIG_FILE
+              value: /runner/config.yaml
+            - name: TZ
+              value: America/New_York
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+              ephemeral-storage: 4Gi
+          volumeMounts:
+            - name: runner-config
+              mountPath: /runner/config.yaml
+              subPath: config.yaml
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: runner-config
+          configMap:
+            name: gitea-actions-projects-ubuntu
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: ceph-block
+        resources:
+          requests:
+            storage: 5Gi

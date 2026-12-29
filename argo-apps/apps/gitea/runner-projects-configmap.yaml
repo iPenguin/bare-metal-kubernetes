@@ -1,4 +1,5 @@
-# Runner config and post-task wipe for gitea-actions-projects.
+# projects-docker runner. Ubuntu jobs use runner-projects-ubuntu-configmap.yaml
+# and never receive this daemon.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,30 +13,58 @@ data:
       file: .runner
       capacity: 1
       timeout: 3h
-      post_task_script: /post-task/post-task.sh
-      post_task_script_timeout: 5m
       labels:
         - "projects-docker:docker://docker.gitea.com/runner-images:ubuntu-24.04@sha256:ad6cef290707552be4a2eefb9240b5f470353d906e529f6b28d7626ab8a6bee3"
-        - "ubuntu-latest:docker://docker.gitea.com/runner-images:ubuntu-latest@sha256:203ba5eff144b485821fc41c47f29ed24333304660e953e8983b9b852e013ca0"
-        - "ubuntu-24.04:docker://docker.gitea.com/runner-images:ubuntu-24.04@sha256:ad6cef290707552be4a2eefb9240b5f470353d906e529f6b28d7626ab8a6bee3"
-        - "ubuntu-22.04:docker://docker.gitea.com/runner-images:ubuntu-22.04@sha256:283bf02a38836f7a0bbd3309b097b5a6273efbb751a8a84ec4a348badd08aea3"
     cache:
       enabled: false
     container:
       require_docker: true
       docker_timeout: 300s
-      docker_host: unix:///var/run/docker.sock
+      docker_host: unix:///run/user/1000/docker.sock
       privileged: false
       valid_volumes: []
       force_pull: true
-  post-task.sh: |
+  dind.sh: |
     #!/bin/sh
-    # Runs with only runner.envs and GITEA_* set, so no PATH or HOME.
-    export HOME=/tmp
-    export DOCKER_HOST=unix:///var/run/docker.sock
-    docker=/tools/docker
-    ids=$("$docker" ps --all --quiet)
-    [ -z "$ids" ] || "$docker" rm --force --volumes $ids
-    "$docker" system prune --all --force --volumes
-    "$docker" volume prune --all --force
-    "$docker" network prune --force
+    # Wipe leftover daemon state before dockerd listens. emptyDir survives a
+    # container restart, so the wipe has to happen on every dind start.
+    set -eu
+    rm -rf /var/lib/docker
+    mkdir -p /var/lib/docker /run/user/1000
+    rm -rf /run/user/1000/*
+    # Rootless entrypoint. Only the unix socket is passed, so dockerd does
+    # not open TCP 2375. MTU 1400 matches the chart runners on Cilium.
+    export DOCKERD_ROOTLESS_ROOTLESSKIT_MTU=1400
+    exec dockerd-entrypoint.sh dockerd \
+      --host=unix:///run/user/1000/docker.sock \
+      --data-root=/var/lib/docker \
+      --mtu=1400
+  runner.sh: |
+    #!/bin/sh
+    # Ephemeral runner: one job, then exit. After it exits, stop dockerd so
+    # the dind sidecar restarts and dind.sh wipes state before the next job.
+    # shareProcessNamespace lets this container signal dockerd. No API call.
+    set -eu
+    rm -f /data/.runner
+    i=0
+    while [ ! -S /run/user/1000/docker.sock ]; do
+      i=$((i + 1))
+      if [ "$i" -ge 90 ]; then
+        echo "rootless docker socket did not appear" >&2
+        exit 1
+      fi
+      sleep 1
+    done
+    /usr/local/bin/run.sh &
+    pid=$!
+    wait "$pid" || status=$?
+    status=${status:-0}
+    for proc in /proc/[0-9]*; do
+      cmd=$(tr '\0' ' ' < "$proc/cmdline" 2>/dev/null || true)
+      case "$cmd" in
+        *dockerd*|*rootlesskit*|*dockerd-rootless*)
+          kill "${proc#/proc/}" 2>/dev/null || true
+          ;;
+      esac
+    done
+    exit "$status"

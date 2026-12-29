@@ -30,6 +30,9 @@ apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 serverTLSBootstrap: true
 rotateCertificates: true
+# Caps runaway CI jobs. Takes effect only after BrianM rolls the kubelet
+# config with Ansible. 4096 is above a normal job and below an unbounded fork.
+podPidsLimit: 4096
 ---
 apiVersion: kubeadm.k8s.io/v1beta4
 kind: ClusterConfiguration

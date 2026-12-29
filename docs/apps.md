@@ -428,23 +428,29 @@ configs, recipes, and prompts do not belong in this repo.
     `token`. `.runner` is on the `data-runner` PVC. An init container
     deletes it only when that token's fingerprint changes. The old global
     token stays in `kv/apps/gitea/gitea-runner-token` until the old
-    registration is removed.
+    registration is removed. After cutover, remove the
+    `GITEA_RUNNER_REGISTRATION_TOKEN` env var and
+    `runner-token-secret.yaml`, and reset the global runner token in Gitea.
   - `gitea-actions-projects` (`runner-projects-statefulset.yaml`): projects
-    org only. Labels `projects-docker` and the same `ubuntu-*` labels as
-    the default runner. Capacity 1. Rootless DinD, jobs unprivileged, no
-    host socket. `DOCKER_HOST` is the rootless daemon. Chart 0.1.4
-    hardcodes privileged dind, so this runner is not that chart. Not
-    gVisor: rootless dockerd under runsc does not support the bridge
-    networks. The dind container alone sets seccomp and AppArmor
-    Unconfined, `procMount: Unmasked`, and `allowPrivilegeEscalation`.
-    Docker data is an emptyDir. `post-task.sh` prunes the daemon after
-    every job. Token: OpenBao
-    `kv/apps/gitea/gitea-runner-projects-token`, key `token`.
-    Projects jobs use `runs-on: projects-docker` or `ubuntu-*`.
-    Supported: `docker build` with `DOCKER_BUILDKIT=1`, `create`/`cp`/`start`,
-    `--network none`, user-defined bridge networks, and a throwaway
-    service container. Not supported: host socket, privileged jobs, host
-    networking, registry push, and buildx.
+    org only, label `projects-docker` only. Capacity 1. Rootless DinD,
+    jobs unprivileged, no host socket. `DOCKER_HOST` is
+    `unix:///run/user/1000/docker.sock`. Chart 0.1.4 hardcodes privileged
+    dind, so this runner is not that chart. Not gVisor: rootless dockerd
+    under runsc does not support the bridge networks. The dind container
+    alone sets seccomp and AppArmor Unconfined, `procMount: Unmasked`,
+    and `allowPrivilegeEscalation`. Those relaxations are acceptable only
+    with `hostUsers: false`. The gitea namespace has no Pod Security
+    label, which is why admission allows the pod. The runner is ephemeral:
+    one job, then the daemon state is wiped before the next job. Token:
+    OpenBao `kv/apps/gitea/gitea-runner-projects-token`, key `token`.
+  - `gitea-actions-projects-ubuntu`: same org token, labels `ubuntu-*`,
+    `docker_host: "-"`, and no dind sidecar. Projects jobs use
+    `runs-on: projects-docker` or `ubuntu-*`. On `projects-docker`,
+    `docker build` with `DOCKER_BUILDKIT=1`, `create`/`cp`/`start`,
+    `--network none`, user-defined bridges, privileged containers, host
+    networking, registry push, and buildx all work inside that job's
+    daemon. They do not reach the node. The host socket is not available.
+    Projects repos should keep secrets only on main-only jobs.
   - `gitea-actions-build` (`actions-build-values.yaml` on top of it): label
     `docker-build`, 1 slot, jobs get the socket. Only `ai-base` and `agent-box` use it, never
     on `pull_request`; `scripts/check-runner-labels.py` fails pr-checks
@@ -482,14 +488,14 @@ configs, recipes, and prompts do not belong in this repo.
     dind's containers, images, volumes and build cache before the next job,
     so builds start cold. It doesn't help once a job escapes dind to the node.
   - Chart runners use ServiceAccount `gitea-actions-runner`. The projects
-    runner uses `gitea-actions-projects`. Both disable token automount.
+    runners use `gitea-actions-projects`. Both disable token automount.
   - CiliumNetworkPolicy `gitea-actions-runner` (`runner-network-policy.yaml`)
     lets the chart runners reach only DNS, Traefik and public addresses. It
     denies CiliumCIDRGroup `gitea-actions-runner-deny`, the LAN's public
     IPv6 /64, which the `gitea` role creates (`--tags gitea`) because the
     prefix is vaulted. The router's public WAN addresses stay reachable.
-    The projects runner has its own policy: DNS, Traefik 8443 with SNI
-    `git.clt.milco.casa`, and public addresses on ports 80 and 443 only.
+    The projects runners share their own policy: DNS, Traefik 8443 with
+    SNI `git.clt.milco.casa`, and public addresses on ports 80 and 443 only.
   - Runner, dind and job images are pinned as `tag@digest`, and a custom
     manager in `renovate.json` updates them.
 - Commit signing: Gitea signs web UI commits, merges and API commits as
