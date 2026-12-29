@@ -1,0 +1,20 @@
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: project-box
+  namespace: argocd
+spec:
+  description: Grok Build worker for non-homelab project bots
+  destinations:
+    - namespace: project-box
+      server: '*'
+  sourceRepos:
+    - https://github.com/ipenguin/bare-metal-kubernetes.git
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+      name: project-box
+  namespaceResourceWhitelist:
+    - group: ''
+      kind: ServiceAccount
