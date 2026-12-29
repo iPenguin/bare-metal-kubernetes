@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - serviceaccount.yaml
   - external-secret.yaml
+  - network-policy.yaml
   - statefulset.yaml
 configMapGenerator:
   - name: project-box-gitconfig

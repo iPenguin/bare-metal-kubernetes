@@ -22,5 +22,7 @@ spec:
       kind: ServiceAccount
     - group: apps
       kind: StatefulSet
+    - group: cilium.io
+      kind: CiliumNetworkPolicy
     - group: external-secrets.io
       kind: ExternalSecret
