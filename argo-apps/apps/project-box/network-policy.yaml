@@ -6,6 +6,8 @@
 # - the Grok Build worker endpoints from the self-hosted worker docs
 #   (docs.grok.com/build/agents-window/cloud-agent/self-hosted). --connect-workspace
 #   is off, so cursor.blob.core.windows.net is not allowed.
+# - Go modules: proxy.golang.org, sum.golang.org, vuln.go.dev. Large module
+#   zips redirect from proxy.golang.org to storage.googleapis.com.
 # No API server, Harbor, OpenBao, Ollama, other homelab services, or LAN.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -39,6 +41,10 @@ spec:
               - matchName: downloads.cursor.com
               - matchName: agent-stores.s3.us-east-1.amazonaws.com
               - matchName: cloud-agent-artifacts.s3.us-east-1.amazonaws.com
+              - matchName: proxy.golang.org
+              - matchName: sum.golang.org
+              - matchName: vuln.go.dev
+              - matchName: storage.googleapis.com
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: traefik
@@ -57,6 +63,10 @@ spec:
         - matchName: downloads.cursor.com
         - matchName: agent-stores.s3.us-east-1.amazonaws.com
         - matchName: cloud-agent-artifacts.s3.us-east-1.amazonaws.com
+        - matchName: proxy.golang.org
+        - matchName: sum.golang.org
+        - matchName: vuln.go.dev
+        - matchName: storage.googleapis.com
       toPorts:
         - ports:
             - port: "443"

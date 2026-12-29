@@ -107,6 +107,16 @@ buildctl --addr "unix://$XDG_RUNTIME_DIR/buildkitd.sock" build \
   --opt "build-arg:KUBECONFORM_SHA256=$KUBECONFORM_SHA256" \
   --opt "build-arg:CURSOR_AGENT_VERSION=$CURSOR_AGENT_VERSION" \
   --opt "build-arg:CURSOR_AGENT_SHA256=$CURSOR_AGENT_SHA256"
+go_version=$(sed -n 's/^project_box_go_version: *//p' hosts/group_vars/all/versions.yaml | awk '{print $1; exit}')
+go_sha256=$(sed -n 's/^project_box_go_sha256: *//p' hosts/group_vars/all/versions.yaml | awk '{print $1; exit}')
+test -n "$go_version" && test -n "$go_sha256"
+buildctl --addr "unix://$XDG_RUNTIME_DIR/buildkitd.sock" build \
+  --frontend dockerfile.v0 \
+  --local context=. \
+  --local dockerfile=. \
+  --opt filename=images/project-box/Dockerfile \
+  --opt "build-arg:GO_VERSION=$go_version" \
+  --opt "build-arg:GO_SHA256=$go_sha256"
 buildctl --addr "unix://$XDG_RUNTIME_DIR/buildkitd.sock" build \
   --frontend dockerfile.v0 \
   --local context=images/ai-base \
