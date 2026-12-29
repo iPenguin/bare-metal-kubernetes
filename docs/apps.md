@@ -441,7 +441,9 @@ configs, recipes, and prompts do not belong in this repo.
   - `gitea-actions-projects` (`runner-projects-cronjob.yaml`): projects
     org only, label `projects-docker` only. Capacity 1. Rootless DinD,
     jobs unprivileged, no host socket. `DOCKER_HOST` is
-    `unix:///run/user/1000/docker.sock`. Chart 0.1.4 hardcodes privileged
+    `unix:///run/user/1000/docker.sock`. The runner container sets
+    `HOME=/data`, so the action clone cache is `/data/.cache/act`.
+    Chart 0.1.4 hardcodes privileged
     dind, so this runner is not that chart. Not gVisor: rootless dockerd
     under runsc does not support the bridge networks. The dind container
     alone sets seccomp Unconfined, `procMount: Unmasked`,
