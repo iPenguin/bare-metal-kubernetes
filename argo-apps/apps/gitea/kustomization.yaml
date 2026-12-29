@@ -7,9 +7,15 @@ resources:
   - valkey-secret.yaml
   - signing-key-secret.yaml
   - runner-token-secret.yaml
+  - runner-homelab-token-secret.yaml
   - runner-build-token-secret.yaml
   - runner-docker-token-secret.yaml
   - runner-rootless-token-secret.yaml
+  - runner-projects-token-secret.yaml
   - runner-serviceaccount.yaml
+  - runner-projects-serviceaccount.yaml
   - runner-network-policy.yaml
+  - runner-projects-network-policy.yaml
   - runner-post-task-configmap.yaml
+  - runner-projects-configmap.yaml
+  - runner-projects-statefulset.yaml

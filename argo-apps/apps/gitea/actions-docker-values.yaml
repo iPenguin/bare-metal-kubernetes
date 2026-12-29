@@ -7,6 +7,8 @@
 # pull_request (docs/apps.md).
 existingSecret: gitea-runner-docker-token
 existingSecretKey: token
+# Do not inherit the default runner's re-register init.
+preExtraInitContainers: []
 
 # Copies the docker CLI into the runner container for post-task.sh.
 postExtraInitContainers:

@@ -37,6 +37,7 @@
       "description": "Gitea Actions runner, dind and job images, written as registry/repo:tag@digest",
       "managerFilePatterns": [
         "/^argo-apps/apps/gitea/actions(-[a-z-]+)?-values\\.yaml$/",
+        "/^argo-apps/apps/gitea/runner-projects-statefulset\\.yaml$/",
         "/^argo-apps/apps/homelab-ops/runner\\.yaml$/"
       ],
       "matchStrings": [

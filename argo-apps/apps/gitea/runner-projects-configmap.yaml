@@ -1,0 +1,41 @@
+# Runner config and post-task wipe for gitea-actions-projects.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gitea-actions-projects
+  namespace: gitea
+data:
+  config.yaml: |
+    log:
+      level: info
+    runner:
+      file: .runner
+      capacity: 1
+      timeout: 3h
+      post_task_script: /post-task/post-task.sh
+      post_task_script_timeout: 5m
+      labels:
+        - "projects-docker:docker://docker.gitea.com/runner-images:ubuntu-24.04@sha256:ad6cef290707552be4a2eefb9240b5f470353d906e529f6b28d7626ab8a6bee3"
+        - "ubuntu-latest:docker://docker.gitea.com/runner-images:ubuntu-latest@sha256:203ba5eff144b485821fc41c47f29ed24333304660e953e8983b9b852e013ca0"
+        - "ubuntu-24.04:docker://docker.gitea.com/runner-images:ubuntu-24.04@sha256:ad6cef290707552be4a2eefb9240b5f470353d906e529f6b28d7626ab8a6bee3"
+        - "ubuntu-22.04:docker://docker.gitea.com/runner-images:ubuntu-22.04@sha256:283bf02a38836f7a0bbd3309b097b5a6273efbb751a8a84ec4a348badd08aea3"
+    cache:
+      enabled: false
+    container:
+      require_docker: true
+      docker_timeout: 300s
+      docker_host: unix:///var/run/docker.sock
+      privileged: false
+      valid_volumes: []
+      force_pull: true
+  post-task.sh: |
+    #!/bin/sh
+    # Runs with only runner.envs and GITEA_* set, so no PATH or HOME.
+    export HOME=/tmp
+    export DOCKER_HOST=unix:///var/run/docker.sock
+    docker=/tools/docker
+    ids=$("$docker" ps --all --quiet)
+    [ -z "$ids" ] || "$docker" rm --force --volumes $ids
+    "$docker" system prune --all --force --volumes
+    "$docker" volume prune --all --force
+    "$docker" network prune --force

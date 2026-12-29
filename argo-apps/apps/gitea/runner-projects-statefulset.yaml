@@ -1,0 +1,178 @@
+# Projects-org runner. Not the actions chart: chart 0.1.4 hardcodes
+# privileged dind. This pod uses rootless DinD and stays unprivileged.
+# Not gVisor: rootless dockerd under runsc needs unsafe flags and does not
+# support the bridge networks this runner must offer.
+# Rootless dockerd needs these on the dind container only:
+# - allowPrivilegeEscalation, so newuidmap can set the user namespace map
+# - seccomp Unconfined and AppArmor Unconfined, so nested mounts are allowed
+# - procMount Unmasked, so nested runc can mount /proc; Kubernetes requires
+#   hostUsers false for Unmasked
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: gitea-actions-projects
+  namespace: gitea
+  labels:
+    app.kubernetes.io/name: actions-runner-projects
+spec:
+  replicas: 1
+  serviceName: gitea-actions-projects
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: actions-runner-projects
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: actions-runner-projects
+    spec:
+      serviceAccountName: gitea-actions-projects
+      automountServiceAccountToken: false
+      hostUsers: false
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: clt.milco.casa/node-performance
+                    operator: In
+                    values: ["medium"]
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: nvidia.com/gpu.present
+                    operator: NotIn
+                    values: ["true"]
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  clt.milco.casa/actions-runner-role: build
+              topologyKey: kubernetes.io/hostname
+      securityContext:
+        fsGroup: 1000
+      initContainers:
+        - name: docker-cli
+          image: docker.io/library/docker:29.10.2-dind-rootless@sha256:e56c5ebc87cf108b571f65b11955793eeeda593c7ef40565e368a222c28f9ad9
+          command: ["cp", "/usr/local/bin/docker", "/tools/docker"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 1000
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: runner-tools
+              mountPath: /tools
+        - name: dind
+          image: docker.io/library/docker:29.10.2-dind-rootless@sha256:e56c5ebc87cf108b571f65b11955793eeeda593c7ef40565e368a222c28f9ad9
+          restartPolicy: Always
+          env:
+            - name: DOCKER_TLS_CERTDIR
+              value: ""
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: true
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            seccompProfile:
+              type: Unconfined
+            appArmorProfile:
+              type: Unconfined
+            procMount: Unmasked
+          startupProbe:
+            exec:
+              command: ["test", "-S", "/run/user/1000/docker.sock"]
+          livenessProbe:
+            exec:
+              command: ["test", "-S", "/run/user/1000/docker.sock"]
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+              ephemeral-storage: 2Gi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+              ephemeral-storage: 40Gi
+          volumeMounts:
+            - name: docker-socket
+              mountPath: /run/user/1000
+            - name: docker-data
+              mountPath: /home/rootless/.local/share/docker
+      containers:
+        - name: runner
+          image: docker.gitea.com/runner:3.5.0@sha256:66b7da94dc7dcadb2e076bec6928221336a9a637196399281c4b766fe1288242
+          workingDir: /data
+          env:
+            - name: GITEA_INSTANCE_URL
+              value: https://git.clt.milco.casa
+            - name: GITEA_RUNNER_REGISTRATION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: gitea-runner-projects-token
+                  key: token
+            - name: CONFIG_FILE
+              value: /runner/config.yaml
+            - name: DOCKER_HOST
+              value: unix:///var/run/docker.sock
+            - name: TZ
+              value: America/New_York
+          securityContext:
+            allowPrivilegeEscalation: false
+            privileged: false
+            runAsNonRoot: true
+            runAsUser: 1000
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+              ephemeral-storage: 2Gi
+          volumeMounts:
+            - name: runner-config
+              mountPath: /runner/config.yaml
+              subPath: config.yaml
+            - name: post-task
+              mountPath: /post-task
+              readOnly: true
+            - name: runner-tools
+              mountPath: /tools
+              readOnly: true
+            - name: docker-socket
+              mountPath: /var/run/docker.sock
+              subPath: docker.sock
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: runner-config
+          configMap:
+            name: gitea-actions-projects
+        - name: post-task
+          configMap:
+            name: gitea-actions-projects
+            defaultMode: 365
+        - name: runner-tools
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: docker-socket
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: docker-data
+          emptyDir:
+            sizeLimit: 40Gi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: ceph-block
+        resources:
+          requests:
+            storage: 5Gi

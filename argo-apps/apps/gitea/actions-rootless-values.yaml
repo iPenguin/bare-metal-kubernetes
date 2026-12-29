@@ -5,6 +5,8 @@
 # create a user namespace. Those flags stay off the default ubuntu-* runner.
 existingSecret: gitea-runner-rootless-token
 existingSecretKey: token
+# Do not inherit the default runner's re-register init.
+preExtraInitContainers: []
 
 # Copies the docker CLI into the runner container for post-task.sh.
 postExtraInitContainers:
