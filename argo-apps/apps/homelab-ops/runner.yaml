@@ -44,6 +44,8 @@ spec:
               value: homelab-ops
             - name: GITEA_RUNNER_LABELS
               value: "homelab-ops:host"
+            - name: HOME
+              value: /data
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
