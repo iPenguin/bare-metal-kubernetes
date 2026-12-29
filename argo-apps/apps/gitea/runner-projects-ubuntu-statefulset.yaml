@@ -29,7 +29,12 @@ spec:
       labels:
         app.kubernetes.io/name: actions-runner-projects
         app.kubernetes.io/component: projects-ubuntu
+      annotations:
+        # CRI-O applies this device to every container in the pod.
+        # Only the dind sidecar needs /dev/net/tun for slirp4netns.
+        io.kubernetes.cri-o.Devices: "/dev/net/tun"
     spec:
+      runtimeClassName: crun-tun
       serviceAccountName: gitea-actions-projects
       automountServiceAccountToken: false
       hostUsers: false
