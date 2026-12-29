@@ -431,7 +431,7 @@ configs, recipes, and prompts do not belong in this repo.
     registration is removed. After cutover, remove the
     `GITEA_RUNNER_REGISTRATION_TOKEN` env var and
     `runner-token-secret.yaml`, and reset the global runner token in Gitea.
-  - `gitea-actions-projects` (`runner-projects-statefulset.yaml`): projects
+  - `gitea-actions-projects` (`runner-projects-cronjob.yaml`): projects
     org only, label `projects-docker` only. Capacity 1. Rootless DinD,
     jobs unprivileged, no host socket. `DOCKER_HOST` is
     `unix:///run/user/1000/docker.sock`. Chart 0.1.4 hardcodes privileged
@@ -440,17 +440,38 @@ configs, recipes, and prompts do not belong in this repo.
     alone sets seccomp and AppArmor Unconfined, `procMount: Unmasked`,
     and `allowPrivilegeEscalation`. Those relaxations are acceptable only
     with `hostUsers: false`. The gitea namespace has no Pod Security
-    label, which is why admission allows the pod. The runner is ephemeral:
-    one job, then the daemon state is wiped before the next job. Token:
+    label, which is why admission allows the pod. The CronJob runs every
+    minute with `concurrencyPolicy: Forbid`. Each pod starts dind as a
+    native sidecar, registers with `gitea-runner register --ephemeral
+    --token-file` from a read-only Secret mount, runs one job, and exits.
+    The Job uses `restartPolicy: Never` and `backoffLimit: 0`. When the
+    runner exits, the sidecar stops and the emptyDirs are destroyed, so
+    the next job gets a new pod. One pod may idle until a job arrives.
+    If a pod dies after registration, Gitea keeps that ephemeral runner
+    until it goes offline. The registration token is read from the file
+    and is not placed in argv or the environment. `run.sh` is not used,
+    because runner 3.5.0 `run.sh` passes the token on argv. Token:
     OpenBao `kv/apps/gitea/gitea-runner-projects-token`, key `token`.
   - `gitea-actions-projects-ubuntu`: same org token, labels `ubuntu-*`,
-    `docker_host: "-"`, and no dind sidecar. Projects jobs use
-    `runs-on: projects-docker` or `ubuntu-*`. On `projects-docker`,
-    `docker build` with `DOCKER_BUILDKIT=1`, `create`/`cp`/`start`,
-    `--network none`, user-defined bridges, privileged containers, host
-    networking, registry push, and buildx all work inside that job's
-    daemon. They do not reach the node. The host socket is not available.
-    Projects repos should keep secrets only on main-only jobs.
+    and `docker_host: "-"`. `docker://` labels still need a daemon, so
+    this StatefulSet has its own rootless dind sidecar under
+    `hostUsers: false`, with the same dind restrictions. Jobs do not
+    receive the socket. A StatefulSet is enough here because a job cannot
+    drive that daemon. The runner registers with `--token-file`.
+    Projects jobs use `runs-on: projects-docker` or `ubuntu-*`. On
+    `projects-docker`, `docker build` with `DOCKER_BUILDKIT=1`,
+    `create`/`cp`/`start`, `--network none`, user-defined bridges,
+    privileged containers, host networking, registry push, and buildx
+    all work inside that job's daemon. They do not reach the node. The
+    host socket is not available. Projects repos should keep secrets
+    only on main-only jobs.
+  - kubelet `podPidsLimit: 4096` is in the kubeadm init config for a new
+    cluster. Existing nodes are updated by BrianM with
+    `ansible-playbook run.yaml --tags kubelet-pids --check --diff`, then
+    the same command without `--check` and with `--forks 1`. The task
+    sets the value in `kube-system/kubelet-config` and in each node's
+    `/var/lib/kubelet/config.yaml`, and restarts kubelet only when the
+    node file changes.
   - `gitea-actions-build` (`actions-build-values.yaml` on top of it): label
     `docker-build`, 1 slot, jobs get the socket. Only `ai-base` and `agent-box` use it, never
     on `pull_request`; `scripts/check-runner-labels.py` fails pr-checks

@@ -1,4 +1,5 @@
-# Projects ubuntu runner. No Docker socket.
+# Projects ubuntu runner. docker:// labels need a daemon. docker_host "-"
+# keeps the socket out of the job containers.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -19,8 +20,42 @@ data:
     cache:
       enabled: false
     container:
-      require_docker: false
+      require_docker: true
+      docker_timeout: 300s
       docker_host: "-"
       privileged: false
       valid_volumes: []
       force_pull: true
+  dind.sh: |
+    #!/bin/sh
+    # Rootless daemon for docker:// job containers. Jobs do not get the socket.
+    set -eu
+    mkdir -p /var/lib/docker /run/user/1000
+    export DOCKERD_ROOTLESS_ROOTLESSKIT_MTU=1400
+    export DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS="--pidns"
+    exec dockerd-entrypoint.sh dockerd \
+      --host=unix:///run/user/1000/docker.sock \
+      --data-root=/var/lib/docker \
+      --mtu=1400
+  runner.sh: |
+    #!/bin/sh
+    # Long-lived StatefulSet. Register from the token file, not run.sh.
+    # Jobs have no Docker socket, so this runner stays a StatefulSet.
+    set -eu
+    i=0
+    while [ ! -S /run/user/1000/docker.sock ]; do
+      i=$((i + 1))
+      if [ "$i" -ge 90 ]; then
+        echo "rootless docker socket did not appear" >&2
+        exit 1
+      fi
+      sleep 1
+    done
+    if [ ! -s /data/.runner ]; then
+      gitea-runner --config /runner/config.yaml register \
+        --no-interactive \
+        --instance https://git.clt.milco.casa \
+        --token-file /var/run/secrets/gitea-runner/token \
+        --name "$(hostname)"
+    fi
+    exec gitea-runner --config /runner/config.yaml daemon

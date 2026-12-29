@@ -20,5 +20,5 @@ resources:
   - runner-projects-configmap.yaml
   - runner-projects-ubuntu-configmap.yaml
   - runner-projects-subid-configmap.yaml
-  - runner-projects-statefulset.yaml
+  - runner-projects-cronjob.yaml
   - runner-projects-ubuntu-statefulset.yaml

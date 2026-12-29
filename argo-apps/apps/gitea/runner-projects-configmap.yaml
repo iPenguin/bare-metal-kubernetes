@@ -26,26 +26,23 @@ data:
       force_pull: true
   dind.sh: |
     #!/bin/sh
-    # Wipe leftover daemon state before dockerd listens. emptyDir survives a
-    # container restart, so the wipe has to happen on every dind start.
+    # Fresh emptyDir per CronJob pod. Only the unix socket is opened.
+    # --pidns isolates dockerd from the runner PID namespace.
+    # MTU 1400 matches the chart runners on Cilium.
     set -eu
-    rm -rf /var/lib/docker
     mkdir -p /var/lib/docker /run/user/1000
-    rm -rf /run/user/1000/*
-    # Rootless entrypoint. Only the unix socket is passed, so dockerd does
-    # not open TCP 2375. MTU 1400 matches the chart runners on Cilium.
     export DOCKERD_ROOTLESS_ROOTLESSKIT_MTU=1400
+    export DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS="--pidns"
     exec dockerd-entrypoint.sh dockerd \
       --host=unix:///run/user/1000/docker.sock \
       --data-root=/var/lib/docker \
       --mtu=1400
   runner.sh: |
     #!/bin/sh
-    # Ephemeral runner: one job, then exit. After it exits, stop dockerd so
-    # the dind sidecar restarts and dind.sh wipes state before the next job.
-    # shareProcessNamespace lets this container signal dockerd. No API call.
+    # Register from the read-only token file. Do not call run.sh: runner
+    # 3.5.0 run.sh passes the token on argv. Ephemeral registration picks
+    # one job, then the daemon exits and the pod is torn down.
     set -eu
-    rm -f /data/.runner
     i=0
     while [ ! -S /run/user/1000/docker.sock ]; do
       i=$((i + 1))
@@ -55,16 +52,10 @@ data:
       fi
       sleep 1
     done
-    /usr/local/bin/run.sh &
-    pid=$!
-    wait "$pid" || status=$?
-    status=${status:-0}
-    for proc in /proc/[0-9]*; do
-      cmd=$(tr '\0' ' ' < "$proc/cmdline" 2>/dev/null || true)
-      case "$cmd" in
-        *dockerd*|*rootlesskit*|*dockerd-rootless*)
-          kill "${proc#/proc/}" 2>/dev/null || true
-          ;;
-      esac
-    done
-    exit "$status"
+    gitea-runner --config /runner/config.yaml register \
+      --no-interactive \
+      --ephemeral \
+      --instance https://git.clt.milco.casa \
+      --token-file /var/run/secrets/gitea-runner/token \
+      --name "$(hostname)"
+    exec gitea-runner --config /runner/config.yaml daemon --once

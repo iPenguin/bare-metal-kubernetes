@@ -1,0 +1,60 @@
+---
+# Existing nodes keep the kubelet config written at kubeadm init/join.
+# This sets podPidsLimit on the live ConfigMap and on each node.
+# BrianM runs: ansible-playbook run.yaml --tags kubelet-pids --check --diff
+# then the same command without --check, with --forks 1 so kubelet restarts
+# one node at a time.
+
+- name: Read kube-system kubelet-config
+  ansible.builtin.command:
+    cmd: kubectl --kubeconfig /etc/kubernetes/admin.conf -n kube-system get configmap kubelet-config -o json
+  register: kubelet_configmap_raw
+  changed_when: false
+  check_mode: false
+  when: inventory_hostname == k8s_controller
+
+- name: Parse kubelet-config
+  ansible.builtin.set_fact:
+    kubelet_configmap_doc: "{{ (kubelet_configmap_raw.stdout | from_json).data.kubelet | from_yaml }}"
+  when: inventory_hostname == k8s_controller
+
+- name: Set podPidsLimit in kube-system kubelet-config
+  kubernetes.core.k8s:
+    state: present
+    merge_type: merge
+    kubeconfig: /etc/kubernetes/admin.conf
+    definition:
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: kubelet-config
+        namespace: kube-system
+      data:
+        kubelet: "{{ kubelet_configmap_doc | combine({'podPidsLimit': 4096}) | to_nice_yaml(indent=2) }}"
+  when:
+    - inventory_hostname == k8s_controller
+    - (kubelet_configmap_doc.podPidsLimit | default(0) | int) != 4096
+
+- name: Read node kubelet config
+  ansible.builtin.slurp:
+    src: /var/lib/kubelet/config.yaml
+  register: kubelet_node_config_raw
+
+- name: Parse node kubelet config
+  ansible.builtin.set_fact:
+    kubelet_node_config: "{{ kubelet_node_config_raw.content | b64decode | from_yaml }}"
+
+- name: Read node kubelet config mode
+  ansible.builtin.stat:
+    path: /var/lib/kubelet/config.yaml
+  register: kubelet_node_config_stat
+
+- name: Set podPidsLimit in node kubelet config
+  ansible.builtin.copy:
+    dest: /var/lib/kubelet/config.yaml
+    content: "{{ kubelet_node_config | combine({'podPidsLimit': 4096}) | to_nice_yaml(indent=2) }}"
+    owner: root
+    group: root
+    mode: "{{ kubelet_node_config_stat.stat.mode }}"
+  when: (kubelet_node_config.podPidsLimit | default(0) | int) != 4096
+  notify: Restart kubelet

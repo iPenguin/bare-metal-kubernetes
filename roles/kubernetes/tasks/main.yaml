@@ -98,3 +98,8 @@
     - cert-renewal
   when:
     - inventory_hostname in groups['controllers']
+
+- name: Set kubelet podPidsLimit
+  include_tasks: kubelet-pids.yaml
+  tags:
+    - kubelet-pids
