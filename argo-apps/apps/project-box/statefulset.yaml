@@ -1,7 +1,7 @@
 ---
 # Grok Build worker for non-homelab project bots. docs/apps.md, Project box.
-# Image refs match the pinned agent-box image. Scale to 1 only after the
-# OpenBao secrets and the state checkout exist.
+# Image refs are pinned. Scale to 1 only after the OpenBao secrets and the
+# state checkout exist.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -39,7 +39,7 @@ spec:
         # --worker-dir must be a git checkout with a remote. The state repo is
         # not a project repo. Project checkouts are created on demand later.
         - name: clone
-          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9-202612270228@sha256:14c2d4d74236c378e69b1a028ff7346a36c2784fd7bb9e9039b176e1c1b86f58
+          image: harbor.clt.milco.casa/homelab/project-box:1.27.5-202612290851@sha256:680a43a22404744654cc330ce06aa96723e967ea270093ec53ecc794188385fb
           imagePullPolicy: IfNotPresent
           command:
             - /bin/bash
@@ -82,7 +82,7 @@ spec:
               readOnly: true
       containers:
         - name: worker
-          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9-202612270228@sha256:14c2d4d74236c378e69b1a028ff7346a36c2784fd7bb9e9039b176e1c1b86f58
+          image: harbor.clt.milco.casa/homelab/project-box:1.27.5-202612290851@sha256:680a43a22404744654cc330ce06aa96723e967ea270093ec53ecc794188385fb
           imagePullPolicy: IfNotPresent
           args:
             - worker
