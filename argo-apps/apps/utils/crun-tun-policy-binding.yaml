@@ -1,0 +1,10 @@
+---
+# Binds crun-tun-projects-runners (crun-tun-policy.yaml) cluster-wide.
+# Deny: the live projects runner pods already carry the required label.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: crun-tun-projects-runners
+spec:
+  policyName: crun-tun-projects-runners
+  validationActions: [Deny]

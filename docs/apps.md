@@ -283,6 +283,13 @@ Bring-up order:
    `crio status config` should show the runsc runtime. A pod with
    `runtimeClassName: gvisor` on a node without runsc fails; it does not
    fall back to runc.
+   `ansible-playbook run.yaml --tags crun-tun` writes
+   `/etc/crio/crio.conf.d/30-crun-tun.conf` on workers and restarts CRI-O.
+   `--tags crio` does the same as part of the full CRI-O role. The drop-in
+   adds runtime handler `crun-tun`, a copy of crun whose
+   `allowed_annotations` also include `io.kubernetes.cri-o.Devices`.
+   RuntimeClass `crun-tun` is in the utils app. Run that Ansible tag
+   before Argo syncs the projects runners.
    gVisor is pinned to 20261019.0 (see `versions.yaml`); newer releases fail
    on CRI-O 1.37. Check gVisor security releases manually while pinned, and
    remove the version pin and `renovate.json` cap together once `cri-o#10610`
@@ -440,7 +447,14 @@ configs, recipes, and prompts do not belong in this repo.
     alone sets seccomp Unconfined, `procMount: Unmasked`,
     and `allowPrivilegeEscalation`. Those relaxations are acceptable only
     with `hostUsers: false`. The dind sidecars use Ubuntu's `rootlesskit`
-    AppArmor profile so the nested user namespace is allowed. The gitea
+    AppArmor profile so the nested user namespace is allowed. Both
+    projects pods use RuntimeClass `crun-tun` and the pod annotation
+    `io.kubernetes.cri-o.Devices: "/dev/net/tun"`. CRI-O adds that device
+    to every container in the pod; only dind needs it, for slirp4netns.
+    Run `ansible-playbook run.yaml --tags crun-tun` before Argo syncs
+    these pods. ValidatingAdmissionPolicy `crun-tun-projects-runners`
+    rejects any other pod that sets RuntimeClass `crun-tun` or the
+    Devices annotation. The gitea
     namespace has no Pod Security label, which is why admission allows
     the pod. The CronJob runs every
     minute with `concurrencyPolicy: Forbid`. Each pod starts dind as a

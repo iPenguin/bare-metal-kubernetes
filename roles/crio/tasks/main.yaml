@@ -118,6 +118,18 @@
     - crio_gvisor_enabled | bool
     - inventory_hostname in groups['workers']
 
+- name: Add crun-tun runtime to CRI-O
+  ansible.builtin.template:
+    src: 30-crun-tun.conf
+    dest: /etc/crio/crio.conf.d/30-crun-tun.conf
+    owner: root
+    group: root
+    mode: "0640"
+  when: inventory_hostname in groups['workers']
+  notify: Restart CRI-O
+  tags:
+    - crun-tun
+
 - name: Link common binary
   ansible.builtin.file:
     src: /usr/libexec/crio/conmon
