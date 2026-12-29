@@ -76,3 +76,9 @@ bot_tools_duckdb_sha256: b676268be4d39e4e41a904442c9796c9914e645cc085c7505f048f2
 bot_tools_sqlite_version: 3.55.0
 bot_tools_sqlite_year: "2026"
 bot_tools_sqlite_sha256: 77e83378033c617c880d5ee6973a4900118193d2ab5003992b7094e82f48aa59  # pragma: allowlist secret
+
+# Go toolchain for images/project-box. linux-amd64 tarball sha256 from
+# https://go.dev/dl/?mode=json; update by hand with every bump.
+# renovate: datasource=golang-version depName=go
+project_box_go_version: 1.27.5
+project_box_go_sha256: 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  # pragma: allowlist secret

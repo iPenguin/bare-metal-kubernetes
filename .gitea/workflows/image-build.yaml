@@ -1,6 +1,7 @@
 # PR image builds. Rootless BuildKit on the rootless-build runner.
 # No Harbor login and no push. Master pushes still publish from docker-build
-# (agent-box.yaml, ai-base.yaml). Build args come from agent-box.yaml.
+# (agent-box.yaml, ai-base.yaml, project-box.yaml). Build args come from agent-box.yaml
+# and versions.yaml.
 ---
 name: image-build
 
@@ -15,6 +16,7 @@ on:
       - hosts/group_vars/all/versions.yaml
       - roles/bot_tools/files/extract.py
       - .gitea/workflows/agent-box.yaml
+      - .gitea/workflows/project-box.yaml
       - .gitea/workflows/image-build.yaml
 
 permissions:

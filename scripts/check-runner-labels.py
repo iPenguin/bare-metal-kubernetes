@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail if a workflow here targets a runner that hands jobs a Docker socket.
 
-docker-build is for image-build workflows (ai-base.yaml, agent-box.yaml) only, and
+docker-build is for image-build workflows (ai-base.yaml, agent-box.yaml, project-box.yaml) only, and
 those workflows must not run on pull
 requests. rootless-build is for image-build.yaml only. docker is for app
 repos, never this one. Labels aren't access control: this catches mistakes,
@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 BUILD_LABEL = "docker-build"
-BUILD_WORKFLOWS = frozenset({"ai-base.yaml", "agent-box.yaml"})
+BUILD_WORKFLOWS = frozenset({"ai-base.yaml", "agent-box.yaml", "project-box.yaml"})
 ROOTLESS_LABEL = "rootless-build"
 ROOTLESS_WORKFLOWS = frozenset({"image-build.yaml"})
 APP_LABEL = "docker"
