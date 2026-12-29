@@ -67,6 +67,8 @@ spec:
         - name: dind
           image: docker.io/library/docker:29.10.2-dind-rootless@sha256:e56c5ebc87cf108b571f65b11955793eeeda593c7ef40565e368a222c28f9ad9
           restartPolicy: Always
+          args:
+            - --data-root=/var/lib/docker
           env:
             - name: DOCKER_TLS_CERTDIR
               value: ""
@@ -100,7 +102,7 @@ spec:
             - name: docker-socket
               mountPath: /run/user/1000
             - name: docker-data
-              mountPath: /home/rootless/.local/share/docker
+              mountPath: /var/lib/docker
       containers:
         - name: runner
           image: docker.gitea.com/runner:3.5.0@sha256:66b7da94dc7dcadb2e076bec6928221336a9a637196399281c4b766fe1288242
@@ -111,7 +113,7 @@ spec:
             - name: GITEA_RUNNER_REGISTRATION_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: gitea-runner-projects-token
+                  name: gitea-runner-projects-token  # pragma: allowlist secret
                   key: token
             - name: CONFIG_FILE
               value: /runner/config.yaml

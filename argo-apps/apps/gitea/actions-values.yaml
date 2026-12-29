@@ -9,7 +9,7 @@ giteaRootURL: https://git.clt.milco.casa
 
 # Org token for homelab. The old global token stays in gitea-runner-token
 # until the old registration is removed.
-existingSecret: gitea-runner-homelab-token
+existingSecret: gitea-runner-homelab-token  # pragma: allowlist secret
 existingSecretKey: token
 
 # .runner is on the data-runner PVC. Delete it only when the token fingerprint
@@ -32,7 +32,7 @@ preExtraInitContainers:
       - name: TOKEN
         valueFrom:
           secretKeyRef:
-            name: gitea-runner-homelab-token
+            name: gitea-runner-homelab-token  # pragma: allowlist secret
             key: token
     volumeMounts:
       - name: data-runner
