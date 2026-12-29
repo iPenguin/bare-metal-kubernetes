@@ -328,7 +328,8 @@ Apply `argo-apps/bootstrap/project-box.yaml` when that whitelist changes.
 OpenBao keys (`kv/apps/project-box/...`):
 - `grok-build-api-key`, key `api-key`
 - `gitea-token`, key `token`
-- `signing-key`, key `private-key`
+- `signing-key`, key `private-key`. The ExternalSecret trims it and stores
+  exactly one trailing newline, which `ssh-keygen` requires.
 
 Bootstrap, once, outside this repo:
 - Create `svc_projectbox` and private repo `svc_projectbox/project-box-state`.
