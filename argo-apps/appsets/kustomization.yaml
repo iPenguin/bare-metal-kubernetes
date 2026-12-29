@@ -17,6 +17,7 @@ resources:
   - nextcloud.yaml
   - oauth2-proxy.yaml
   - plex.yaml
+  - project-box.yaml
   - renovate-approver.yaml
   - test-apps.yaml
   - traefik.yaml

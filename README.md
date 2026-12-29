@@ -17,7 +17,7 @@ This repo does basic configuration for the following components:
 - **[Prometheus](https://prometheus.io/)/[Grafana](https://grafana.com/)** - for advanced resource monitoring and visualization
 - **[LLDAP](https://www.lldap.com/)** - For centralized identity management
 - **[OpenBao](https://openbao.org/)** - For app secrets (External Secrets)
-- **[gVisor](https://gvisor.dev/)** - sandboxed RuntimeClass `gvisor` on workers (CRI-O 1.37+), used by the agent box (docs/apps.md)
+- **[gVisor](https://gvisor.dev/)** - sandboxed RuntimeClass `gvisor` on workers (CRI-O 1.37+), used by the agent box and reserved for project-box (docs/apps.md)
 
 ## Setup
 

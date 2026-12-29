@@ -304,6 +304,14 @@ Not deployed: kagent and Agent Substrate. Both need Kubernetes 1.37, a
 PostgreSQL 15+ the charts don't provide, and CA/JWT pools made imperatively with
 the `kubectl ate` plugin, so they don't fit Argo as-is.
 
+## Project box
+
+Namespace `project-box` for a later non-homelab Grok Build worker. This
+change only creates the AppProject, ApplicationSet, and ServiceAccount
+`project-box`. The ServiceAccount mounts no token and has no RBAC. Apply
+`argo-apps/bootstrap/project-box.yaml` before the ApplicationSet syncs.
+The worker, secrets, and network policy are later changes.
+
 ## AI trainers
 
 ai-toolkit and sd-scripts (kohya) run as Deployments in `ai`. Training
