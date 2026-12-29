@@ -314,17 +314,39 @@ ignores `/spec/replicas`, so `kubectl -n project-box scale statefulset/project-b
 survives auto-sync. Keep replicas 0 until the secrets exist and
 CiliumNetworkPolicy `project-box` is synced; scale to 1 only after that.
 The init container clones `svc_projectbox/project-box-state` for `--worker-dir`.
-There is no project clone list. Git commits as `svc_projectbox`.
+There is no project clone list. The worker clones or fetches a granted
+repo into `/workspace/<repo>` on demand. Git commits as `svc_projectbox`.
 `svc_projectbox` must have no homelab org or team membership and no
 collaborator rights, and its signing key must not be on any homelab account.
 Egress is DNS for `git.clt.milco.casa` and the Grok Build worker hosts,
-Gitea through Traefik on 8443, and those worker hosts on 443. No ingress.
+Gitea through Traefik on 8443 with SNI `git.clt.milco.casa`, and those
+worker hosts on 443. No ingress.
 Apply `argo-apps/bootstrap/project-box.yaml` when that whitelist changes.
 
 OpenBao keys (`kv/apps/project-box/...`):
 - `grok-build-api-key`, key `api-key`
 - `gitea-token`, key `token`
 - `signing-key`, key `private-key`
+
+Bootstrap, once, outside this repo:
+- Create `svc_projectbox` and private repo `svc_projectbox/project-box-state`.
+- Token scopes `write:repository` and `write:issue`, expiry 90 days or less.
+  OpenSSH ed25519 signing key, public half on `svc_projectbox`.
+- Dedicated Grok Build API key for worker `project-box`.
+- Write the three OpenBao paths above. Apply the AppProject, then scale
+  only after the secrets exist and the network policy is synced.
+
+Repo grants: a team with branch write only on granted project repos.
+Protect `main`, require signed commits and approvals, and deny bot pushes
+to `main`. Adding a project repo is a Gitea grant, not a change here.
+On a granted repo, secret-bearing workflows run only on `main`, tags, or
+`workflow_dispatch`, never on `push` to other branches or on `pull_request`
+from bot branches. Granted repos have no deploy-capable runners and no org
+secrets. `svc_projectbox` and its team stay off the approval and merge
+whitelists, so its approvals don't count.
+
+A project whose files live on another computer can work on this worker,
+or sync a git bundle or branch through the worker and push from there.
 
 ## AI trainers
 
