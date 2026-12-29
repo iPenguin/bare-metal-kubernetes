@@ -169,11 +169,13 @@ that checkout.
   Argo-synced, so apply `argo-apps/bootstrap/agent-box.yaml` when that
   whitelist changes. Applies, playbook runs and merges stay with a human.
 - Egress (CiliumNetworkPolicy `agent-box`): DNS for the listed names only,
-  Gitea, Harbor, `minio-local`, `bao` and `sso` via Traefik, the API server,
-  Ollama (POST `/api/chat`), the Grok Build worker hosts, and the public
-  HTTPS whitelist in that policy. No ingress. This is not an
-  exfiltration barrier: `toFQDNs` on S3 and CDN hostnames allows the resolved
-  IPs, which other tenants' buckets share, and Gitea itself accepts pushes.
+  Gitea, Harbor, `minio-local`, `bao` and `sso` via Traefik on 8443, limited
+  to those TLS server names, the API server, Ollama (POST `/api/chat`), the
+  Grok Build worker hosts, and the public HTTPS whitelist in that policy.
+  No ingress. This is not an exfiltration barrier: `toFQDNs` on S3 and CDN
+  hostnames allows the resolved IPs, which other tenants' buckets share,
+  and Gitea itself accepts pushes. An allowed SNI with another Host header
+  still reaches shared Traefik TLS.
 - Git: commits as `svc_agentbox <agentbox@milco.casa>`, SSH-signed
   (`gpg.format=ssh`). Gitea auth is a credential helper reading the mounted
   token. Ollama is `$OLLAMA_HOST`.
