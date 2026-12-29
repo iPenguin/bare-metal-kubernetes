@@ -311,9 +311,12 @@ The ServiceAccount mounts no token and has no RBAC. The StatefulSet uses
 RuntimeClass `gvisor`, restricted pod security, and a 20Gi `ceph-block`
 PVC at `/workspace`. Git sets `replicas: 0`. Application `project-box`
 ignores `/spec/replicas`, so `kubectl -n project-box scale statefulset/project-box --replicas=1`
-survives auto-sync. Scale to 1 only after the secrets exist. The init
+survives auto-sync. Keep replicas 0 until the secrets exist and the PR 3
+CiliumNetworkPolicy is synced; scale to 1 only after that. The init
 container clones `svc_projectbox/project-box-state` for `--worker-dir`.
 There is no project clone list. Git commits as `svc_projectbox`.
+`svc_projectbox` must have no homelab org or team membership and no
+collaborator rights, and its signing key must not be on any homelab account.
 The network policy is a later change. Apply
 `argo-apps/bootstrap/project-box.yaml` when that whitelist changes.
 
