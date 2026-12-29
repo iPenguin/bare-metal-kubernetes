@@ -1,0 +1,12 @@
+# hostUsers: false maps only IDs 0-65535 into the pod. The image default
+# rootless:100000:65536 is outside that range, so newuidmap would fail.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gitea-actions-projects-subid
+  namespace: gitea
+data:
+  subuid: |
+    rootless:2000:60000
+  subgid: |
+    rootless:2000:60000

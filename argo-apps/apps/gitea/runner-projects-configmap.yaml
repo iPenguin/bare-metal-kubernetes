@@ -1,0 +1,61 @@
+# projects-docker runner. Ubuntu jobs use runner-projects-ubuntu-configmap.yaml
+# and never receive this daemon.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gitea-actions-projects
+  namespace: gitea
+data:
+  config.yaml: |
+    log:
+      level: info
+    runner:
+      file: .runner
+      capacity: 1
+      timeout: 3h
+      labels:
+        - "projects-docker:docker://docker.gitea.com/runner-images:ubuntu-24.04@sha256:ad6cef290707552be4a2eefb9240b5f470353d906e529f6b28d7626ab8a6bee3"
+    cache:
+      enabled: false
+    container:
+      require_docker: true
+      docker_timeout: 300s
+      docker_host: unix:///run/user/1000/docker.sock
+      privileged: false
+      valid_volumes: []
+      force_pull: true
+  dind.sh: |
+    #!/bin/sh
+    # Fresh emptyDir per CronJob pod. Only the unix socket is opened.
+    # --pidns isolates dockerd from the runner PID namespace.
+    # MTU 1400 matches the chart runners on Cilium.
+    set -eu
+    mkdir -p /var/lib/docker /run/user/1000
+    export DOCKERD_ROOTLESS_ROOTLESSKIT_MTU=1400
+    export DOCKERD_ROOTLESS_ROOTLESSKIT_FLAGS="--pidns"
+    exec dockerd-entrypoint.sh dockerd \
+      --host=unix:///run/user/1000/docker.sock \
+      --data-root=/var/lib/docker \
+      --mtu=1400
+  runner.sh: |
+    #!/bin/sh
+    # Register from the read-only token file. Do not call run.sh: runner
+    # 3.5.0 run.sh passes the token on argv. Ephemeral registration picks
+    # one job, then the daemon exits and the pod is torn down.
+    set -eu
+    i=0
+    while [ ! -S /run/user/1000/docker.sock ]; do
+      i=$((i + 1))
+      if [ "$i" -ge 90 ]; then
+        echo "rootless docker socket did not appear" >&2
+        exit 1
+      fi
+      sleep 1
+    done
+    gitea-runner --config /runner/config.yaml register \
+      --no-interactive \
+      --ephemeral \
+      --instance https://git.clt.milco.casa \
+      --token-file /var/run/secrets/gitea-runner/token \
+      --name "$(hostname)"
+    exec gitea-runner --config /runner/config.yaml daemon --once

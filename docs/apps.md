@@ -406,11 +406,12 @@ configs, recipes, and prompts do not belong in this repo.
   `GITEA__QUEUE__CONN_STR`). The valkey subchart uses `auth.existingSecret`.
   Set `valkey.global.valkey.password` to empty so the parent chart does not
   bake its default into `gitea-inline-config`.
-- Actions runners: four releases of the `actions` chart, each with its own
-  dind and a 50Gi `docker-data` emptyDir. Each has CPU and memory limits
-  and stays on medium workers. Placement prefers non-GPU nodes and falls
-  back to a GPU medium worker when one is out. The default, build, and
-  docker runners use required pod anti-affinity on
+- Actions runners: four releases of the `actions` chart, plus
+  `gitea-actions-projects`. Each chart release has its own dind and a 50Gi
+  `docker-data` emptyDir. Each has CPU and memory limits and stays on
+  medium workers. Placement prefers non-GPU nodes and falls back to a GPU
+  medium worker when one is out. The default, build, and docker runners
+  use required pod anti-affinity on
   `clt.milco.casa/actions-runner-placement=exclusive`, so those three stay
   on separate nodes. The rootless runner is labeled `shared`, prefers a
   medium node with no other runner, and may share a node with the default
@@ -419,12 +420,58 @@ configs, recipes, and prompts do not belong in this repo.
   credentials. It has no extra tolerations. This sharing is temporary
   while `w4` is down. Revert it and reschedule the rootless runner once
   `w4` returns; anti-affinity does not move a pod that is already running.
-  - `gitea-actions` (`actions-values.yaml`): global token, labels `ubuntu-*`,
-    4 slots. It runs PR jobs, so jobs get no Docker socket (`docker_host: "-"`)
-    and can't use `docker build` or `docker run`. Jobs keep default seccomp,
-    AppArmor, and masked `/proc` and `/sys`. The token is OpenBao
-    `kv/apps/gitea/gitea-runner-token`, key `token` (ExternalSecret
-    `gitea-runner-token`).
+  - `gitea-actions` (`actions-values.yaml`): homelab org token, labels
+    `ubuntu-*`, 4 slots. It runs PR jobs, so jobs get no Docker socket
+    (`docker_host: "-"`) and can't use `docker build` or `docker run`.
+    Jobs keep default seccomp, AppArmor, and masked `/proc` and `/sys`.
+    The token is OpenBao `kv/apps/gitea/gitea-runner-homelab-token`, key
+    `token`. `.runner` is on the `data-runner` PVC. An init container
+    deletes it only when that token's fingerprint changes. The old global
+    token stays in `kv/apps/gitea/gitea-runner-token` until the old
+    registration is removed. After cutover, remove the
+    `GITEA_RUNNER_REGISTRATION_TOKEN` env var and
+    `runner-token-secret.yaml`, and reset the global runner token in Gitea.
+  - `gitea-actions-projects` (`runner-projects-cronjob.yaml`): projects
+    org only, label `projects-docker` only. Capacity 1. Rootless DinD,
+    jobs unprivileged, no host socket. `DOCKER_HOST` is
+    `unix:///run/user/1000/docker.sock`. Chart 0.1.4 hardcodes privileged
+    dind, so this runner is not that chart. Not gVisor: rootless dockerd
+    under runsc does not support the bridge networks. The dind container
+    alone sets seccomp and AppArmor Unconfined, `procMount: Unmasked`,
+    and `allowPrivilegeEscalation`. Those relaxations are acceptable only
+    with `hostUsers: false`. The gitea namespace has no Pod Security
+    label, which is why admission allows the pod. The CronJob runs every
+    minute with `concurrencyPolicy: Forbid`. Each pod starts dind as a
+    native sidecar, registers with `gitea-runner register --ephemeral
+    --token-file` from a read-only Secret mount, runs one job, and exits.
+    The Job uses `restartPolicy: Never` and `backoffLimit: 0`. When the
+    runner exits, the sidecar stops and the emptyDirs are destroyed, so
+    the next job gets a new pod. One pod may idle until a job arrives.
+    If a pod dies after registration, Gitea keeps that ephemeral runner
+    until it goes offline. The registration token is read from the file
+    and is not placed in argv or the environment. `run.sh` is not used,
+    because runner 3.5.0 `run.sh` passes the token on argv. Token:
+    OpenBao `kv/apps/gitea/gitea-runner-projects-token`, key `token`.
+  - `gitea-actions-projects-ubuntu`: same org token, labels `ubuntu-*`,
+    and `docker_host: "-"`. `docker://` labels still need a daemon, so
+    this StatefulSet has its own rootless dind sidecar under
+    `hostUsers: false`, with the same dind restrictions. Jobs do not
+    receive the socket. A StatefulSet is enough here because a job cannot
+    drive that daemon. The runner registers with `--token-file`.
+    Projects jobs use `runs-on: projects-docker` or `ubuntu-*`. On
+    `projects-docker`, `docker build` with `DOCKER_BUILDKIT=1`,
+    `create`/`cp`/`start`, `--network none`, user-defined bridges,
+    privileged containers, host networking, registry push, and buildx
+    all work inside that job's daemon. They do not reach the node. The
+    host socket is not available. Projects repos should keep secrets
+    only on main-only jobs.
+  - kubelet `podPidsLimit: 4096` is in the kubeadm init config for a new
+    cluster. Existing nodes are updated by BrianM with
+    `ansible-playbook run.yaml --tags kubelet-pids --check --diff`, then
+    the same command without `--check` and with `--forks 1`. The task
+    sets the value in `kube-system/kubelet-config` and in each node's
+    `/var/lib/kubelet/config.yaml`, and restarts kubelet only when the
+    node file changes.
   - `gitea-actions-build` (`actions-build-values.yaml` on top of it): label
     `docker-build`, 1 slot, jobs get the socket. Only `ai-base` and `agent-box` use it, never
     on `pull_request`; `scripts/check-runner-labels.py` fails pr-checks
@@ -461,13 +508,15 @@ configs, recipes, and prompts do not belong in this repo.
     (`runner-post-task-configmap.yaml`) after every job. It removes all of
     dind's containers, images, volumes and build cache before the next job,
     so builds start cold. It doesn't help once a job escapes dind to the node.
-  - All runners use ServiceAccount `gitea-actions-runner`, with no token
-    automount.
+  - Chart runners use ServiceAccount `gitea-actions-runner`. The projects
+    runners use `gitea-actions-projects`. Both disable token automount.
   - CiliumNetworkPolicy `gitea-actions-runner` (`runner-network-policy.yaml`)
-    lets the runners reach only DNS, Traefik and public addresses. It denies
-    CiliumCIDRGroup `gitea-actions-runner-deny`, the LAN's public IPv6 /64,
-    which the `gitea` role creates (`--tags gitea`) because the prefix is
-    vaulted. The router's public WAN addresses stay reachable.
+    lets the chart runners reach only DNS, Traefik and public addresses. It
+    denies CiliumCIDRGroup `gitea-actions-runner-deny`, the LAN's public
+    IPv6 /64, which the `gitea` role creates (`--tags gitea`) because the
+    prefix is vaulted. The router's public WAN addresses stay reachable.
+    The projects runners share their own policy: DNS, Traefik 8443 with
+    SNI `git.clt.milco.casa`, and public addresses on ports 80 and 443 only.
   - Runner, dind and job images are pinned as `tag@digest`, and a custom
     manager in `renovate.json` updates them.
 - Commit signing: Gitea signs web UI commits, merges and API commits as
