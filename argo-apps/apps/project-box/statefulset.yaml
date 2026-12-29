@@ -1,0 +1,179 @@
+---
+# Grok Build worker for non-homelab project bots. docs/apps.md, Project box.
+# Image refs match the pinned agent-box image. Scale to 1 only after the
+# OpenBao secrets and the state checkout exist.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: project-box
+  namespace: project-box
+  labels:
+    app.kubernetes.io/name: project-box
+spec:
+  replicas: 0
+  serviceName: project-box
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: project-box
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: project-box
+    spec:
+      serviceAccountName: project-box
+      automountServiceAccountToken: false
+      runtimeClassName: gvisor
+      enableServiceLinks: false
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # --worker-dir must be a git checkout with a remote. The state repo is
+        # not a project repo. Project checkouts are created on demand later.
+        - name: clone
+          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9-202612270228@sha256:14c2d4d74236c378e69b1a028ff7346a36c2784fd7bb9e9039b176e1c1b86f58
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              mkdir -p "$HOME"
+              if [ ! -d /workspace/project-box-state/.git ]; then
+                git clone https://git.clt.milco.casa/svc_projectbox/project-box-state.git /workspace/project-box-state
+              fi
+          env:
+            - name: HOME
+              value: /workspace/project-home
+            - name: GIT_CONFIG_GLOBAL
+              value: /etc/project-box/gitconfig
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+              ephemeral-storage: 512Mi
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+            - name: tmp
+              mountPath: /tmp
+            - name: gitconfig
+              mountPath: /etc/project-box
+              readOnly: true
+            - name: gitea-token
+              mountPath: /secrets/gitea
+              readOnly: true
+      containers:
+        - name: worker
+          image: harbor.clt.milco.casa/homelab/agent-box:2026.12.04-3564be9-202612270228@sha256:14c2d4d74236c378e69b1a028ff7346a36c2784fd7bb9e9039b176e1c1b86f58
+          imagePullPolicy: IfNotPresent
+          args:
+            - worker
+            - --name=project-box
+            - --worker-dir=/workspace/project-box-state
+            - --data-dir=/workspace/cursor-data
+            - --management-addr=0.0.0.0:8080
+            - --idle-release-timeout=0
+            - --no-computer-use
+            - --no-share-desktop
+            - --no-connect-workspace
+            - start
+          env:
+            - name: HOME
+              value: /workspace/project-home
+            - name: GIT_CONFIG_GLOBAL
+              value: /etc/project-box/gitconfig
+            - name: NO_OPEN_BROWSER
+              value: "1"
+            - name: CURSOR_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: grok-build-api-key
+                  key: api-key
+          ports:
+            - name: management
+              containerPort: 8080
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: management
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 4
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: management
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "4"
+              memory: 8Gi
+              ephemeral-storage: 4Gi
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+            - name: tmp
+              mountPath: /tmp
+            - name: gitconfig
+              mountPath: /etc/project-box
+              readOnly: true
+            - name: gitea-token
+              mountPath: /secrets/gitea
+              readOnly: true
+            - name: signing-key
+              mountPath: /secrets/signing
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: gitconfig
+          configMap:
+            name: project-box-gitconfig
+        - name: gitea-token
+          secret:
+            secretName: gitea-token  # pragma: allowlist secret
+            defaultMode: 0440
+        - name: signing-key
+          secret:
+            secretName: signing-key  # pragma: allowlist secret
+            defaultMode: 0440
+  volumeClaimTemplates:
+    - metadata:
+        name: workspace
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: ceph-block
+        resources:
+          requests:
+            storage: 20Gi

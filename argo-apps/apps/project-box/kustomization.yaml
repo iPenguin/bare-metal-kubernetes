@@ -3,3 +3,10 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - serviceaccount.yaml
+  - external-secret.yaml
+  - statefulset.yaml
+configMapGenerator:
+  - name: project-box-gitconfig
+    namespace: project-box
+    files:
+      - gitconfig

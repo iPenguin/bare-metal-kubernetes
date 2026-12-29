@@ -306,11 +306,24 @@ the `kubectl ate` plugin, so they don't fit Argo as-is.
 
 ## Project box
 
-Namespace `project-box` for a later non-homelab Grok Build worker. This
-change only creates the AppProject, ApplicationSet, and ServiceAccount
-`project-box`. The ServiceAccount mounts no token and has no RBAC. Apply
-`argo-apps/bootstrap/project-box.yaml` before the ApplicationSet syncs.
-The worker, secrets, and network policy are later changes.
+A Grok Build worker in namespace `project-box`, separate from `agent-box`.
+The ServiceAccount mounts no token and has no RBAC. The StatefulSet uses
+RuntimeClass `gvisor`, restricted pod security, and a 20Gi `ceph-block`
+PVC at `/workspace`. Git sets `replicas: 0`. Application `project-box`
+ignores `/spec/replicas`, so `kubectl -n project-box scale statefulset/project-box --replicas=1`
+survives auto-sync. Keep replicas 0 until the secrets exist and the PR 3
+CiliumNetworkPolicy is synced; scale to 1 only after that. The init
+container clones `svc_projectbox/project-box-state` for `--worker-dir`.
+There is no project clone list. Git commits as `svc_projectbox`.
+`svc_projectbox` must have no homelab org or team membership and no
+collaborator rights, and its signing key must not be on any homelab account.
+The network policy is a later change. Apply
+`argo-apps/bootstrap/project-box.yaml` when that whitelist changes.
+
+OpenBao keys (`kv/apps/project-box/...`):
+- `grok-build-api-key`, key `api-key`
+- `gitea-token`, key `token`
+- `signing-key`, key `private-key`
 
 ## AI trainers
 

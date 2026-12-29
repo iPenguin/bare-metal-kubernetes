@@ -17,4 +17,10 @@ spec:
       name: project-box
   namespaceResourceWhitelist:
     - group: ''
+      kind: ConfigMap
+    - group: ''
       kind: ServiceAccount
+    - group: apps
+      kind: StatefulSet
+    - group: external-secrets.io
+      kind: ExternalSecret
