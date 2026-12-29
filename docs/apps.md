@@ -327,9 +327,8 @@ exfiltration barrier: `toFQDNs` on `storage.googleapis.com` and the S3
 hosts allows the resolved IPs, which other tenants' buckets share, and
 Gitea itself accepts pushes.
 The Go image is `images/project-box`, FROM the pinned agent-box image,
-with Go `project_box_go_version`. The StatefulSet stays on the agent-box
-image until a project-box build prints a digest. gopls, govulncheck, and
-golangci-lint are not installed.
+with Go `project_box_go_version`. The StatefulSet pins that image as
+`tag@sha256`. gopls, govulncheck, and golangci-lint are not installed.
 Apply `argo-apps/bootstrap/project-box.yaml` when that whitelist changes.
 
 OpenBao keys (`kv/apps/project-box/...`):
