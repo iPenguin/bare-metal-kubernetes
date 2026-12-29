@@ -15,6 +15,11 @@ spec:
     metadata:
       name: project-box
     spec:
+      ignoreDifferences:
+        - group: apps
+          kind: StatefulSet
+          jsonPointers:
+            - /spec/replicas
       syncPolicy:
         automated: {}
         managedNamespaceMetadata:
@@ -23,6 +28,7 @@ spec:
         syncOptions:
           - CreateNamespace=true
           - Confirm=true
+          - RespectIgnoreDifferences=true
       project: project-box
       destination:
         namespace: project-box
