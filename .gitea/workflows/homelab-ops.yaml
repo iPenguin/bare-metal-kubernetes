@@ -1,5 +1,5 @@
 # Builds images/homelab-ops and pushes it to Harbor as
-# harbor.clt.milco.casa/homelab/homelab-ops:3.5.0-<yyyymmddHHMM>,
+# harbor.clt.milco.casa/homelab/homelab-ops:<base tag>-<yyyymmddHHMM>,
 # a tag that is never pushed twice so Harbor can make the repo immutable.
 # The StatefulSet pins tag@digest by hand after a build.
 #
@@ -44,7 +44,9 @@ jobs:
           SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
           REVISION: ${{ github.sha }}
         run: |
-          tag="3.5.0-$(date -u +%Y%m%d%H%M)"
+          version=$(sed -n 's/^ARG BASE_IMAGE=.*:\([^:@]*\)@.*/\1/p' images/homelab-ops/Dockerfile)
+          test -n "$version"
+          tag="${version}-$(date -u +%Y%m%d%H%M)"
           docker build \
             --pull \
             --provenance=false \
