@@ -41,6 +41,8 @@
   rpcd ACLs, so this login is root-equivalent until the webhook moves to `/ubus`.
 - `rpcd.j2` owns all of `/etc/config/rpcd`; it also keeps the stock `root`
   login (`$p$root`) for LuCI.
+- The luci-dns ACL (`/usr/share/rpcd/acl.d/luci-dns.json`) is listed in
+  `/etc/sysupgrade.conf`, so a sysupgrade keeps it.
 - Since v0.22 external-dns reads `external-dns.kubernetes.io/*` and ignores the
   legacy `external-dns.alpha.kubernetes.io/*` unless
   `--enable-legacy-annotation-prefix` is set; it isn't here. Service hostnames

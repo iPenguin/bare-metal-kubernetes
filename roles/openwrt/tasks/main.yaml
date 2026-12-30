@@ -32,40 +32,72 @@
     - wireguard
 
 - name: Update dns
-  include_tasks: update-dns.yaml
+  ansible.builtin.include_tasks:
+    file: update-dns.yaml
+    apply:
+      tags:
+        - dns
   tags:
     - dns
 
 - name: Update clt.milco.casa glue DNS records
-  include_tasks: update-clt-dns.yaml
+  ansible.builtin.include_tasks:
+    file: update-clt-dns.yaml
+    apply:
+      tags:
+        - dns
+        - clt-dns
   tags:
     - dns
     - clt-dns
 
 - name: Update hosts
-  include_tasks: update-hosts.yaml
+  ansible.builtin.include_tasks:
+    file: update-hosts.yaml
+    apply:
+      tags:
+        - dhcp
+        - hosts
   tags:
     - dhcp
     - hosts
 
 - name: Update inventories
-  include_tasks: update-inventories.yaml
+  ansible.builtin.include_tasks:
+    file: update-inventories.yaml
+    apply:
+      tags:
+        - inventories
   tags:
     - inventories
 
 - name: Update DDNS
-  include_tasks: update-ddns.yaml
+  ansible.builtin.include_tasks:
+    file: update-ddns.yaml
+    apply:
+      tags:
+        - ddns
   tags:
     - ddns
 
 - name: Update ssl-certs
-  include_tasks: update-acme.yaml
+  ansible.builtin.include_tasks:
+    file: update-acme.yaml
+    apply:
+      tags:
+        - ssl
+        - acme
   tags:
     - ssl
     - acme
 
 - name: Update uhttpd config
-  include_tasks: update-uhttpd.yaml
+  ansible.builtin.include_tasks:
+    file: update-uhttpd.yaml
+    apply:
+      tags:
+        - http
+        - uhttpd
   tags:
     - http
     - uhttpd

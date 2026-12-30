@@ -51,6 +51,15 @@
     mode: "0644"
   notify: Restart rpcd
 
+# Sysupgrade keeps /etc and the paths in /etc/sysupgrade.conf.
+# The ACL lives outside /etc, so list it or the next upgrade drops it.
+- name: Keep luci-dns ACL across sysupgrade
+  ansible.builtin.lineinfile:
+    path: /etc/sysupgrade.conf
+    line: /usr/share/rpcd/acl.d/luci-dns.json
+    create: true
+    mode: "0644"
+
 - name: Ensure rpcd is running
   ansible.builtin.service:
     name: rpcd

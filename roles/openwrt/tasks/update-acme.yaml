@@ -13,4 +13,5 @@
     owner: root
     group: root
     mode: "0600"
+  diff: false  # keeps DNS API credentials out of --diff output
   notify: Restart acme
