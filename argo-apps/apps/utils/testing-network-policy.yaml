@@ -1,0 +1,56 @@
+# Default-deny for namespaces labeled homelab.milco.casa/testing=true.
+# CCNP has no same-namespace selector, so testing namespaces may reach each other.
+# Kubelet probes stay allowed: Cilium allows host ingress unless host firewall
+# or policy audit is on, and this cluster sets neither.
+# The LAN IPv6 /64 is vaulted in CiliumCIDRGroup gitea-actions-runner-deny.
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: testing-namespaces
+spec:
+  endpointSelector:
+    matchLabels:
+      io.cilium.k8s.namespace.labels.homelab.milco.casa/testing: "true"
+  enableDefaultDeny:
+    ingress: true
+    egress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.cilium.k8s.namespace.labels.homelab.milco.casa/testing: "true"
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: traefik
+            app.kubernetes.io/name: traefik
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: kube-system
+            k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            io.cilium.k8s.namespace.labels.homelab.milco.casa/testing: "true"
+    - toCIDRSet:
+        - cidr: 0.0.0.0/0
+          except:
+            - 10.0.0.0/8
+            - 100.64.0.0/10
+            - 169.254.0.0/16
+            - 172.16.0.0/12
+            - 192.168.0.0/16
+        - cidr: 2000::/3
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+            - port: "443"
+              protocol: TCP
+  egressDeny:
+    - toCIDRSet:
+        - cidrGroupRef: gitea-actions-runner-deny

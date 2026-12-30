@@ -1,0 +1,31 @@
+# A test chart can set metadata.namespace to another *-testing namespace.
+# The AppProject only checks the *-testing glob, so require the Argo CD
+# tracking id to start with the namespace the resource is applied to.
+# Application name and destination namespace are both <repo>-testing, and
+# Applications live in argocd, so the tracking id has no namespace prefix.
+# Only the application controller is checked; Argo CD 3.x tracks by annotation.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: testing-resource-namespace
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ['*']
+        apiVersions: ['*']
+        operations: ['CREATE', 'UPDATE']
+        resources: ['*']
+        scope: Namespaced
+  matchConditions:
+    - name: argocd-application-controller
+      expression: >-
+        request.userInfo.username ==
+        'system:serviceaccount:argocd:argocd-application-controller'
+  validations:
+    - expression: >-
+        has(object.metadata.annotations) &&
+        object.metadata.annotations[?'argocd.argoproj.io/tracking-id'].orValue('').startsWith(request.namespace + ':')
+      message: >-
+        Argo CD may apply a namespaced resource in a testing namespace only
+        when argocd.argoproj.io/tracking-id starts with that namespace.

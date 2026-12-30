@@ -1,0 +1,13 @@
+# Binds testing-resource-namespace (testing-resource-policy.yaml) to
+# namespaces labeled homelab.milco.casa/testing=true.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: testing-resource-namespace
+spec:
+  policyName: testing-resource-namespace
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        homelab.milco.casa/testing: "true"

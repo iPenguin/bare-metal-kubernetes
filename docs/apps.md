@@ -1044,7 +1044,7 @@ labelled `clt.milco.casa/local-backups`).
 
 ## Test apps
 
-Side projects deploy for testing from the Gitea org `homelab`
+Side projects deploy for testing from the Gitea org `projects`
 (https://git.clt.milco.casa). ApplicationSet `test-apps`
 (`argo-apps/appsets/test-apps.yaml`) uses the Gitea SCM provider and picks a
 repo when both are true:
@@ -1064,45 +1064,53 @@ repo's settings if it does not.
 Contract file, `deploy/homelab.yaml`:
 
 ```yaml
-namespace: myapp-testing        # must match *-testing
 sources:
   - path: deploy/helm/myapp     # Helm chart dir
     type: helm
     valueFiles: [values-testing.yaml]  # optional, relative to path
     releaseName: myapp                 # optional, default <repo>
   - path: deploy/postgres       # Kustomize dir
-    type: kustomize             # namespace is forced to `namespace`
+    type: kustomize             # namespace is forced to <repo>-testing
 ```
 
-Top-level keys must not collide with generator params (`path`, `url`,
-`branch`, `repository`, `labels`, ...). Any other `type` fails the whole
-ApplicationSet.
+The namespace is `<repo>-testing` (`_` and `.` become `-`). A leftover
+`namespace` key is ignored. Top-level keys must not collide with generator
+params (`path`, `url`, `branch`, `repository`, `labels`, ...). Any other
+`type` fails the whole ApplicationSet.
 
-- Application name: `<repo>-testing`. Auto-sync with prune,
+- Application name and namespace: `<repo>-testing`. Auto-sync with prune,
   `CreateNamespace=true`, default branch.
 - AppProject `test-apps` (`argo-apps/bootstrap/test-apps.yaml`): destinations
   `*-testing` only (Go filepath.Match); the only cluster-scoped resource is a
   Namespace matching that glob. No `SecretStore`, `Role`, `RoleBinding`,
   `Endpoints`, `EndpointSlice`, or `traefik.io`, `gateway.networking.k8s.io`,
   and `cilium.io` kinds.
-  Sources `https://git.clt.milco.casa/homelab/*` and
-  `git@git.clt.milco.casa:homelab/*`.
+  Sources `https://git.clt.milco.casa/projects/*` and
+  `git@git.clt.milco.casa:projects/*`.
 - Namespaces get `pod-security.kubernetes.io/enforce: restricted` and
   `homelab.milco.casa/testing: "true"` (`managedNamespaceMetadata`).
   ValidatingAdmissionPolicy `testing-namespace-labels`
   (`argo-apps/apps/utils/testing-namespace-policy.yaml`) rejects any `*-testing`
   namespace without them. Pods must meet the restricted profile.
+  CiliumClusterwideNetworkPolicy `testing-namespaces`
+  (`argo-apps/apps/utils/testing-network-policy.yaml`) default-denies those
+  namespaces: DNS, traffic with other testing namespaces, Traefik ingress,
+  and public TCP 80/443.
+  ValidatingAdmissionPolicy `testing-resource-namespace`
+  (`argo-apps/apps/utils/testing-resource-policy.yaml`) rejects a namespaced
+  resource the application controller applies unless
+  `argocd.argoproj.io/tracking-id` starts with that namespace.
 - Services: `ClusterIP` only, no `externalIPs`, no external-dns annotations
   (ValidatingAdmissionPolicy `testing-services`). MetalLB `primary-ip-pool`
   also skips namespaces with the testing label.
-- Argo clones over HTTPS (`https://git.clt.milco.casa/homelab/<repo>`), with
+- Argo clones over HTTPS (`https://git.clt.milco.casa/projects/<repo>`), with
   the same token as the API. SSH would need the Gitea host key in Argo's
   `configs.ssh.extraHosts` plus a deploy key.
 - Credentials: OpenBao `kv/apps/argocd/gitea-homelab`, keys `username` and
-  `token`. Use a dedicated Gitea user or token with read-only scopes
+  `token`. The token user needs read on the `projects` org, with scopes
   `read:organization`, `read:repository`, `read:issue` (labels). ExternalSecrets
   in `argo-apps/bootstrap/gitea-homelab-creds.yaml` make `gitea-homelab-repo-creds`
-  (repo-creds template for `https://git.clt.milco.casa/homelab`) and
+  (repo-creds template for `https://git.clt.milco.casa/projects`) and
   `gitea-homelab-scm-token` (`scm-creds`, key `token`).
 - Ingress: `ingressClassName: traefik`, and every `rules[].host` and
   `tls[].hosts[]` must be `<namespace>.clt.milco.casa` (e.g.

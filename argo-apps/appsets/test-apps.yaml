@@ -1,5 +1,5 @@
 ---
-# Side-project test deploys from the Gitea org `homelab` (docs/apps.md, "Test apps").
+# Side-project test deploys from the Gitea org `projects` (docs/apps.md, "Test apps").
 # A repo is deployed when it has the Gitea label `homelab-test` and deploy/homelab.yaml.
 # Argo's Gitea SCM provider matches repo labels, not topics.
 apiVersion: argoproj.io/v1alpha1
@@ -16,7 +16,7 @@ spec:
           - scmProvider:
               cloneProtocol: https
               gitea:
-                owner: homelab
+                owner: projects
                 api: https://git.clt.milco.casa
                 tokenRef:
                   secretName: gitea-homelab-scm-token
@@ -29,7 +29,8 @@ spec:
                 - labelMatch: '^homelab-test$'
                 - pathsExist:
                     - deploy/homelab.yaml
-          # Contract file: its keys (namespace, sources) become template params.
+          # Contract file: sources (and optional per-source keys) become template params.
+          # Namespace is derived from the repo name, not from this file.
           - git:
               repoURL: '{{ .url }}'
               revision: '{{ .branch }}'
@@ -42,7 +43,7 @@ spec:
       project: test-apps
       destination:
         server: https://kubernetes.default.svc
-        namespace: '{{ .namespace }}'
+        namespace: '{{ .repository | lower | replace "_" "-" | replace "." "-" }}-testing'
       syncPolicy:
         automated:
           prune: true
@@ -73,7 +74,7 @@ spec:
             {{- end }}
         {{- else if eq .type "kustomize" }}
           kustomize:
-            namespace: {{ $.namespace | quote }}
+            namespace: {{ printf "%s-testing" $release | quote }}
         {{- else }}
           {{ fail (printf "deploy/homelab.yaml: source %q has type %q; use helm or kustomize" .path .type) }}
         {{- end }}

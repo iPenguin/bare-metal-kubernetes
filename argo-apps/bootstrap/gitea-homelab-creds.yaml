@@ -1,8 +1,8 @@
 ---
-# Argo CD access to the Gitea org `homelab` for test apps (docs/apps.md, "Test apps").
+# Argo CD access to the Gitea org `projects` for test apps (docs/apps.md, "Test apps").
 # OpenBao kv/apps/argocd/gitea-homelab: `username` (Gitea user that owns the token)
 # and `token` (read-only access token: read:organization, read:repository, read:issue).
-# Repository credential template: covers every https://git.clt.milco.casa/homelab/* clone.
+# Repository credential template: covers every https://git.clt.milco.casa/projects/* clone.
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
@@ -23,7 +23,7 @@ spec:
           argocd.argoproj.io/secret-type: repo-creds
       data:
         type: git
-        url: https://git.clt.milco.casa/homelab
+        url: https://git.clt.milco.casa/projects
         username: '{{ .username }}'
         password: '{{ .token }}'
   dataFrom:
