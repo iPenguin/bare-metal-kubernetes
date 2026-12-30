@@ -442,11 +442,7 @@ configs, recipes, and prompts do not belong in this repo.
     Jobs keep default seccomp, AppArmor, and masked `/proc` and `/sys`.
     The token is OpenBao `kv/apps/gitea/gitea-runner-homelab-token`, key
     `token`. `.runner` is on the `data-runner` PVC. An init container
-    deletes it only when that token's fingerprint changes. The old global
-    token stays in `kv/apps/gitea/gitea-runner-token` until the old
-    registration is removed. After cutover, remove the
-    `GITEA_RUNNER_REGISTRATION_TOKEN` env var and
-    `runner-token-secret.yaml`, and reset the global runner token in Gitea.
+    deletes it only when that token's fingerprint changes.
   - `gitea-actions-projects` (`runner-projects-cronjob.yaml`): projects
     org only, label `projects-docker` only. Capacity 1. Rootless DinD,
     jobs unprivileged, no host socket. `DOCKER_HOST` is

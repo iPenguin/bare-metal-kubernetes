@@ -7,8 +7,7 @@ enabled: true
 
 giteaRootURL: https://git.clt.milco.casa
 
-# Org token for homelab. The old global token stays in gitea-runner-token
-# until the old registration is removed.
+# Org token for homelab.
 existingSecret: gitea-runner-homelab-token  # pragma: allowlist secret
 existingSecretKey: token
 
