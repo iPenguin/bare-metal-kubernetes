@@ -142,12 +142,12 @@ One-time setup, not in git:
   `kv/apps/homelab-ops/gitea-runner-token`, key `token`.
 - Add a GitHub deploy key with write on `bare-metal-kubernetes` and store the
   private key as Actions secret `GITHUB_DEPLOY_KEY` in `homelab/homelab-ops`.
-- The runner image is `images/homelab-ops`, FROM the pinned
+- The runner uses the pinned Harbor image
+  `harbor.clt.milco.casa/homelab/homelab-ops`, built from
+  `images/homelab-ops`. That image is FROM the pinned
   `docker.gitea.com/runner:3.5.0` image, plus Alpine 3.24 `python3` and
-  `openssh-client-default`. Master builds push
-  `harbor.clt.milco.casa/homelab/homelab-ops:3.5.0-<yyyymmddHHMM>`.
-  The StatefulSet stays on the upstream runner until that digest is pinned.
-  `sync-github.sh` is POSIX `sh` and does not need `bash`.
+  `openssh-client-default`. `sync-github.sh` is POSIX `sh` and does not
+  need `bash`.
 
 ## Agent box
 
