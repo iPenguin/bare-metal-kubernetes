@@ -1,0 +1,59 @@
+# Builds images/homelab-ops and pushes it to Harbor as
+# harbor.clt.milco.casa/homelab/homelab-ops:<base tag>-<yyyymmddHHMM>,
+# a tag that is never pushed twice so Harbor can make the repo immutable.
+# The StatefulSet pins tag@digest by hand after a build.
+#
+# Same runner and Harbor secrets (HARBOR_USERNAME, HARBOR_PASSWORD) as project-box.yaml.
+---
+name: homelab-ops
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - images/homelab-ops/**
+      - .gitea/workflows/homelab-ops.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: harbor.clt.milco.casa
+  IMAGE: harbor.clt.milco.casa/homelab/homelab-ops
+
+jobs:
+  build:
+    # Docker socket and Harbor credentials (argo-apps/apps/gitea/actions-build-values.yaml).
+    # Image-build workflows only, never on pull_request (scripts/check-runner-labels.py).
+    runs-on: docker-build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to Harbor
+        env:
+          HARBOR_USERNAME: ${{ secrets.HARBOR_USERNAME }}
+          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+        run: echo "$HARBOR_PASSWORD" | docker login "$REGISTRY" -u "$HARBOR_USERNAME" --password-stdin
+
+      - name: Build and push
+        env:
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+          REVISION: ${{ github.sha }}
+        run: |
+          version=$(sed -n 's/^ARG BASE_IMAGE=.*:\([^:@]*\)@.*/\1/p' images/homelab-ops/Dockerfile)
+          test -n "$version"
+          tag="${version}-$(date -u +%Y%m%d%H%M)"
+          docker build \
+            --pull \
+            --provenance=false \
+            --file images/homelab-ops/Dockerfile \
+            --label "org.opencontainers.image.source=$SOURCE_URL" \
+            --label "org.opencontainers.image.revision=$REVISION" \
+            --tag "$IMAGE:$tag" \
+            .
+          docker push "$IMAGE:$tag"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$tag"

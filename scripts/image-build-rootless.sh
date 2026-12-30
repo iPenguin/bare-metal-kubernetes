@@ -122,3 +122,8 @@ buildctl --addr "unix://$XDG_RUNTIME_DIR/buildkitd.sock" build \
   --local context=images/ai-base \
   --local dockerfile=images/ai-base \
   --opt filename=Dockerfile
+buildctl --addr "unix://$XDG_RUNTIME_DIR/buildkitd.sock" build \
+  --frontend dockerfile.v0 \
+  --local context=. \
+  --local dockerfile=. \
+  --opt filename=images/homelab-ops/Dockerfile
