@@ -355,6 +355,17 @@ bao kv list -format=json -mount=kv apps/<old-testing-namespace> \
 `bao kv get -format=json` returns the API envelope. `bao kv put ... -` expects
 the secret object, so the pipe keeps `.data.data`.
 
+Once the test apps sync from `projects/`, delete the old copies. The `eso`
+policy can still read `kv/apps/<ns>-testing/*`, and those copies go stale:
+
+```bash
+bao kv list -format=json -mount=kv apps/<ns> \
+  | jq -r '.[]' \
+  | while IFS= read -r name; do
+      bao kv metadata delete -mount=kv "apps/<ns>/${name%/}"
+    done
+```
+
 On a fresh cluster, `scripts/openbao-import-secret.sh` cannot run: those live Secrets do not exist yet. After OpenBao init and before Argo CD syncs apps, either restore a Raft snapshot that already contains the paths, or write each path with `bao kv put`. Create `secret.json` with mode 0600, type the token and press Enter, then paste the second block. Delete `secret.json` only after the put succeeds; if it fails, remove the file by hand. Do not type secret values into the shell.
 
 ```bash
