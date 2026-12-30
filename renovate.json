@@ -248,6 +248,13 @@
         "harbor.clt.milco.casa/homelab/project-box"
       ],
       "allowedVersions": "/^[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]{12}$/"
+    },
+    {
+      "description": "homelab-ops tags are <base version>-<yyyymmddHHMM>",
+      "matchPackageNames": [
+        "harbor.clt.milco.casa/homelab/homelab-ops"
+      ],
+      "allowedVersions": "/^[0-9]+\\.[0-9]+\\.[0-9]+-[0-9]{12}$/"
     }
   ],
   "pre-commit": {
