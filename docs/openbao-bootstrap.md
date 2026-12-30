@@ -395,7 +395,6 @@ Paths:
 - `kv/apps/minio/minio-oidc-credentials`
 - `kv/apps/argocd/argo-oidc-secrets`
 - `kv/apps/ai/filebrowser-secrets`
-- `kv/apps/gitea/gitea-runner-token`
 - `kv/ansible/keycloak-clients` (key `harbor-client-secret`)
 
 `roles/keycloak` reads `argocd_client_secret`, `minio_client_secret`, and

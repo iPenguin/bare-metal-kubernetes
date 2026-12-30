@@ -7,17 +7,6 @@ image:
   tag: "28.4.0"
   rootless: true
 
-deployment:
-  env:
-    # Pre-shared runner registration token, consumed by the gitea-actions
-    # runner. ExternalSecret gitea-runner-token from OpenBao.
-    - name: GITEA_RUNNER_REGISTRATION_TOKEN
-      valueFrom:
-        secretKeyRef:
-          name: gitea-runner-token
-          key: token
-          optional: true
-
 podSecurityContext:
   fsGroup: 1000
 
