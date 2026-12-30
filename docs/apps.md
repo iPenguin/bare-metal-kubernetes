@@ -1064,21 +1064,21 @@ repo's settings if it does not.
 Contract file, `deploy/homelab.yaml`:
 
 ```yaml
-namespace: myapp-testing        # must match *-testing
 sources:
   - path: deploy/helm/myapp     # Helm chart dir
     type: helm
     valueFiles: [values-testing.yaml]  # optional, relative to path
     releaseName: myapp                 # optional, default <repo>
   - path: deploy/postgres       # Kustomize dir
-    type: kustomize             # namespace is forced to `namespace`
+    type: kustomize             # namespace is forced to <repo>-testing
 ```
 
-Top-level keys must not collide with generator params (`path`, `url`,
-`branch`, `repository`, `labels`, ...). Any other `type` fails the whole
-ApplicationSet.
+The namespace is `<repo>-testing` (`_` and `.` become `-`). A leftover
+`namespace` key is ignored. Top-level keys must not collide with generator
+params (`path`, `url`, `branch`, `repository`, `labels`, ...). Any other
+`type` fails the whole ApplicationSet.
 
-- Application name: `<repo>-testing`. Auto-sync with prune,
+- Application name and namespace: `<repo>-testing`. Auto-sync with prune,
   `CreateNamespace=true`, default branch.
 - AppProject `test-apps` (`argo-apps/bootstrap/test-apps.yaml`): destinations
   `*-testing` only (Go filepath.Match); the only cluster-scoped resource is a
@@ -1092,6 +1092,10 @@ ApplicationSet.
   ValidatingAdmissionPolicy `testing-namespace-labels`
   (`argo-apps/apps/utils/testing-namespace-policy.yaml`) rejects any `*-testing`
   namespace without them. Pods must meet the restricted profile.
+  CiliumClusterwideNetworkPolicy `testing-namespaces`
+  (`argo-apps/apps/utils/testing-network-policy.yaml`) default-denies those
+  namespaces: DNS, traffic with other testing namespaces, Traefik ingress,
+  and public TCP 80/443.
 - Services: `ClusterIP` only, no `externalIPs`, no external-dns annotations
   (ValidatingAdmissionPolicy `testing-services`). MetalLB `primary-ip-pool`
   also skips namespaces with the testing label.
