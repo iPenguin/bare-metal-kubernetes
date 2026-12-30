@@ -228,7 +228,7 @@ This playbook:
    `raft-snapshot` bound to SA `openbao-raft-snapshot` in the `openbao`
    namespace (`token_ttl=15m`, `token_max_ttl=15m`, policy `raft-snapshot`).
 9. Creates the K8s Secret `openbao-raft-snapshot-minio` for snapshot uploads.
-10. Enables KV v2 at path `kv/`.
+10. Enables KV v2 at paths `kv/` and `projects/`.
 
 All auth method and policy writes are idempotent (PUT semantics). Auth
 `enable` calls are guarded to skip if the path is already in use.
@@ -334,8 +334,37 @@ shred -u .openbao-cluster-init.json
 ClusterSecretStore `openbao` lives in `argo-apps/apps/utils/cluster-secret-store.yaml`.
 The `eso` policy can read `kv/apps/*`; the store is closed to `*-testing`
 namespaces. Test apps use `openbao-testing` (role and templated policy
-`eso-testing`): each `*-testing` namespace reads only `kv/apps/<its namespace>/*`.
-New secrets go in `kv/apps/` via ExternalSecret. Import with `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
+`eso-testing`): each `*-testing` namespace reads only `projects/<its namespace>/*`.
+An ExternalSecret key is `<namespace>/<name>`. Homelab secrets stay in
+`kv/apps/`. Import a homelab Secret with `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
+On an existing cluster, re-run `openbao-cluster-init.yaml` to enable `projects/`
+and rewrite `eso-testing`, then copy each test secret without printing values:
+
+```bash
+set -o pipefail
+bao kv list -format=json -mount=kv apps/<old-testing-namespace> \
+  | jq -r '.[]' \
+  | while IFS= read -r name; do
+      name=${name%/}
+      bao kv get -format=json -mount=kv "apps/<old-testing-namespace>/${name}" \
+        | jq -c '.data.data' \
+        | bao kv put -mount=projects "<namespace>/${name}" - >/dev/null
+    done
+```
+
+`bao kv get -format=json` returns the API envelope. `bao kv put ... -` expects
+the secret object, so the pipe keeps `.data.data`.
+
+Once the test apps sync from `projects/`, delete the old copies. The `eso`
+policy can still read `kv/apps/<ns>-testing/*`, and those copies go stale:
+
+```bash
+bao kv list -format=json -mount=kv apps/<ns> \
+  | jq -r '.[]' \
+  | while IFS= read -r name; do
+      bao kv metadata delete -mount=kv "apps/<ns>/${name%/}"
+    done
+```
 
 On a fresh cluster, `scripts/openbao-import-secret.sh` cannot run: those live Secrets do not exist yet. After OpenBao init and before Argo CD syncs apps, either restore a Raft snapshot that already contains the paths, or write each path with `bao kv put`. Create `secret.json` with mode 0600, type the token and press Enter, then paste the second block. Delete `secret.json` only after the put succeeds; if it fails, remove the file by hand. Do not type secret values into the shell.
 
@@ -381,5 +410,5 @@ runner token. It does not name the Harbor or OpenBao OIDC client secrets.
 Argo CD starts with local admin (`admin.enabled: true`) if `argo-oidc-secrets` is missing. OpenBao admin uses the root token; OIDC login needs Keycloak. Raft snapshots authenticate with the `openbao-raft-snapshot` ServiceAccount and upload with `openbao-raft-snapshot-minio` from Ansible vault, not `minio-credentials`.
 
 Not yet done: per-namespace KV policies/roles for in-app service logins.
-App secrets stay on `kv/apps/*` for External Secrets. Ansible lookups use
-`hosts/group_vars/all/openbao-lookup.yaml`.
+Homelab app secrets stay on `kv/apps/*`. Test-app secrets use `projects/<namespace>/*`.
+Ansible lookups use `hosts/group_vars/all/openbao-lookup.yaml`.
