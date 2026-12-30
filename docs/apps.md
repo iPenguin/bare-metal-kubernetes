@@ -1096,6 +1096,10 @@ params (`path`, `url`, `branch`, `repository`, `labels`, ...). Any other
   (`argo-apps/apps/utils/testing-network-policy.yaml`) default-denies those
   namespaces: DNS, traffic with other testing namespaces, Traefik ingress,
   and public TCP 80/443.
+  ValidatingAdmissionPolicy `testing-resource-namespace`
+  (`argo-apps/apps/utils/testing-resource-policy.yaml`) rejects a namespaced
+  resource the application controller applies unless
+  `argocd.argoproj.io/tracking-id` starts with that namespace.
 - Services: `ClusterIP` only, no `externalIPs`, no external-dns annotations
   (ValidatingAdmissionPolicy `testing-services`). MetalLB `primary-ip-pool`
   also skips namespaces with the testing label.
