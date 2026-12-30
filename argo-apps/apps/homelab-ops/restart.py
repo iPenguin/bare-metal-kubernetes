@@ -38,7 +38,7 @@ def main() -> int:
         }}}},
     }).encode()
     url = (
-        "https://kubernetes.default.svc/apis/apps/v1/namespaces/"
+        "https://kubernetes.default.svc.cluster.local/apis/apps/v1/namespaces/"
         f"{namespace}/{KINDS[kind]}/{name}"
     )
     req = urllib.request.Request(

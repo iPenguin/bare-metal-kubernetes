@@ -117,6 +117,8 @@ Manual `workflow_dispatch` jobs on runner label `homelab-ops`, namespace
 The runner sets `HOME=/data`, so the host-mode workdir and caches stay on
 the writable `/data` volume.
 Egress is DNS, Gitea via Traefik, the API server, and GitHub SSH only.
+The pod sets `ndots` to 1, because musl treats a Cilium DNS REFUSED search
+name as a failed lookup. API calls use `kubernetes.default.svc.cluster.local`.
 The runner ServiceAccount can mint a 10-minute token for `homelab-ops-restart`
 or `homelab-ops-velero`. Restart is `get`/`patch` on Deployments, StatefulSets
 and DaemonSets in `ai`, `dashy`, `nextcloud`, `plex` and `kube-utils` only.

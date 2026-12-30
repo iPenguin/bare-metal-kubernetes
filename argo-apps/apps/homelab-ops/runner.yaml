@@ -20,6 +20,12 @@ spec:
       serviceAccountName: homelab-ops-runner
       automountServiceAccountToken: true
       enableServiceLinks: false
+      # musl tries search domains first. Cilium DNS returns REFUSED for those
+      # names, and musl then fails the lookup. ndots 1 queries the name as given.
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000

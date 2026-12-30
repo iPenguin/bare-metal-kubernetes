@@ -35,7 +35,7 @@ def main() -> int:
         print("velero input rejected", file=sys.stderr)
         return 1
     token = open(token_path, encoding="utf-8").read().strip()
-    base = "https://kubernetes.default.svc/apis/velero.io/v1/namespaces/velero/backups"
+    base = "https://kubernetes.default.svc.cluster.local/apis/velero.io/v1/namespaces/velero/backups"
     try:
         if action == "status":
             obj = request("GET", f"{base}/{name}", token)
