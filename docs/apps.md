@@ -114,6 +114,8 @@ modified, and existing team access is left in place.
 
 Manual `workflow_dispatch` jobs on runner label `homelab-ops`, namespace
 `homelab-ops`. No dind, no `cluster-admin`, no Ansible, vault, or host keys.
+The runner sets `HOME=/data`, so the host-mode workdir and caches stay on
+the writable `/data` volume.
 Egress is DNS, Gitea via Traefik, the API server, and GitHub SSH only.
 The runner ServiceAccount can mint a 10-minute token for `homelab-ops-restart`
 or `homelab-ops-velero`. Restart is `get`/`patch` on Deployments, StatefulSets
