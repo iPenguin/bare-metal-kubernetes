@@ -94,9 +94,9 @@ and `images/`.
 
 New app secrets go in OpenBao at `kv/apps/<namespace>/<secret-name>` and are
 synced by an ExternalSecret against ClusterSecretStore `openbao`
-(`argo-apps/apps/utils/cluster-secret-store.yaml`); `*-testing` namespaces use
-`openbao-testing` instead. Import a live Secret with
-`scripts/openbao-import-secret.sh <namespace> <secret-name>`.
+(`argo-apps/apps/utils/cluster-secret-store.yaml`). `*-testing` namespaces use
+`openbao-testing` and keys `projects/<namespace>/<secret-name>`. Import a live
+homelab Secret with `scripts/openbao-import-secret.sh <namespace> <secret-name>`.
 Compare a live Secret to OpenBao with `--check`; it prints only match or differ.
 
 ## Docs

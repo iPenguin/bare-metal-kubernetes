@@ -1123,11 +1123,12 @@ params (`path`, `url`, `branch`, `repository`, `labels`, ...). Any other
   `tls.secretName` unset and Traefik serves its default cert
   (`wildcard.milco.casa`, covers `*.clt.milco.casa`).
 - Images go in Harbor. A pull-only robot for the app's Harbor project goes in
-  OpenBao `kv/apps/<namespace>/harbor-<project>`, keys `username` and `password`.
+  OpenBao `projects/<namespace>/harbor-<project>`, keys `username` and `password`.
   The app's `deploy/` creates ServiceAccount `openbao-eso` and an ExternalSecret
   against ClusterSecretStore `openbao-testing` that writes it as a
-  `kubernetes.io/dockerconfigjson` Secret. That store only reads
-  `kv/apps/<own namespace>/*`; store `openbao` is closed to `*-testing`.
+  `kubernetes.io/dockerconfigjson` Secret. The ExternalSecret key is
+  `<namespace>/<name>`. That store only reads `projects/<own namespace>/*`;
+  store `openbao` and `kv/apps/*` stay closed to `*-testing`.
   Docker Hub pulls should go through a Harbor proxy-cache project, which is set
   up in Harbor, not here.
 - Live setup is manual: Gitea org, label, token, Harbor project and robot,

@@ -304,6 +304,20 @@
       changed_when: _kv_result.rc == 0
       no_log: true
 
+    - name: Enable projects KV v2 secrets engine
+      vars:
+        _script: "{{ _bao }} bao secrets enable -path=projects kv-v2"
+      kubernetes.core.k8s_exec:
+        namespace: "{{ _ns }}"
+        pod: "{{ _pod }}"
+        command: "/bin/sh -c {{ _script | quote }}"
+      register: _projects_kv_result
+      failed_when: >-
+        _projects_kv_result.rc != 0
+        and 'path is already in use' not in (_projects_kv_result.stderr | default(''))
+      changed_when: _projects_kv_result.rc == 0
+      no_log: true
+
     # ---- AppRole auth ----
 
     - name: Enable AppRole auth method
@@ -451,18 +465,20 @@
       no_log: true
 
     # Templated policy: the namespace comes from the caller's Kubernetes auth
-    # alias, so each *-testing namespace reads only kv/apps/<its namespace>/*.
+    # alias, so each *-testing namespace reads only projects/<its namespace>/*.
+    # ESO reads KV v2 data at projects/data/...; find and metadataPolicy also
+    # need metadata read and list.
     - name: Write eso-testing policy
       vars:
         _k8s_accessor: "{{ (_auth_list.stdout | from_json)['kubernetes/'].accessor }}"
         _sa_ns: "{{ '{{' }}identity.entity.aliases.{{ _k8s_accessor }}.metadata.service_account_namespace{{ '}}' }}"
         _script: |
           {{ _bao }} bao policy write eso-testing - <<'POLICY'
-          # Test apps (store openbao-testing) read kv/apps/<own namespace>/*.
-          path "kv/data/apps/{{ _sa_ns }}/*" {
+          # Test apps (store openbao-testing) read projects/<own namespace>/*.
+          path "projects/data/{{ _sa_ns }}/*" {
             capabilities = ["read"]
           }
-          path "kv/metadata/apps/{{ _sa_ns }}/*" {
+          path "projects/metadata/{{ _sa_ns }}/*" {
             capabilities = ["read", "list"]
           }
           POLICY
@@ -817,7 +833,7 @@
           - ""
           - "Auth methods enabled: approle / kubernetes / oidc"
           - "Policies: admin / eso / eso-testing / raft-snapshot / ansible"
-          - "KV v2 secrets engine: kv/"
+          - "KV v2 secrets engines: kv/, projects/"
           - "Kubernetes auth role: raft-snapshot"
           - "K8s secrets: openbao-raft-snapshot-minio"
           - ""
