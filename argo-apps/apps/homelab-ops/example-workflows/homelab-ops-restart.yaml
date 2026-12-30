@@ -49,7 +49,7 @@ jobs:
           token = open("/var/run/secrets/kubernetes.io/serviceaccount/token", encoding="utf-8").read()
           body = json.dumps({"apiVersion": "authentication.k8s.io/v1", "kind": "TokenRequest", "spec": {"expirationSeconds": 600}}).encode()
           req = urllib.request.Request(
-              "https://kubernetes.default.svc/api/v1/namespaces/homelab-ops/serviceaccounts/homelab-ops-restart/token",
+              "https://kubernetes.default.svc.cluster.local/api/v1/namespaces/homelab-ops/serviceaccounts/homelab-ops-restart/token",
               data=body, method="POST",
               headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
           )
