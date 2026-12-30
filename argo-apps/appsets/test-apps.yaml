@@ -1,5 +1,5 @@
 ---
-# Side-project test deploys from the Gitea org `homelab` (docs/apps.md, "Test apps").
+# Side-project test deploys from the Gitea org `projects` (docs/apps.md, "Test apps").
 # A repo is deployed when it has the Gitea label `homelab-test` and deploy/homelab.yaml.
 # Argo's Gitea SCM provider matches repo labels, not topics.
 apiVersion: argoproj.io/v1alpha1
@@ -16,7 +16,7 @@ spec:
           - scmProvider:
               cloneProtocol: https
               gitea:
-                owner: homelab
+                owner: projects
                 api: https://git.clt.milco.casa
                 tokenRef:
                   secretName: gitea-homelab-scm-token

@@ -1044,7 +1044,7 @@ labelled `clt.milco.casa/local-backups`).
 
 ## Test apps
 
-Side projects deploy for testing from the Gitea org `homelab`
+Side projects deploy for testing from the Gitea org `projects`
 (https://git.clt.milco.casa). ApplicationSet `test-apps`
 (`argo-apps/appsets/test-apps.yaml`) uses the Gitea SCM provider and picks a
 repo when both are true:
@@ -1085,8 +1085,8 @@ ApplicationSet.
   Namespace matching that glob. No `SecretStore`, `Role`, `RoleBinding`,
   `Endpoints`, `EndpointSlice`, or `traefik.io`, `gateway.networking.k8s.io`,
   and `cilium.io` kinds.
-  Sources `https://git.clt.milco.casa/homelab/*` and
-  `git@git.clt.milco.casa:homelab/*`.
+  Sources `https://git.clt.milco.casa/projects/*` and
+  `git@git.clt.milco.casa:projects/*`.
 - Namespaces get `pod-security.kubernetes.io/enforce: restricted` and
   `homelab.milco.casa/testing: "true"` (`managedNamespaceMetadata`).
   ValidatingAdmissionPolicy `testing-namespace-labels`
@@ -1095,14 +1095,14 @@ ApplicationSet.
 - Services: `ClusterIP` only, no `externalIPs`, no external-dns annotations
   (ValidatingAdmissionPolicy `testing-services`). MetalLB `primary-ip-pool`
   also skips namespaces with the testing label.
-- Argo clones over HTTPS (`https://git.clt.milco.casa/homelab/<repo>`), with
+- Argo clones over HTTPS (`https://git.clt.milco.casa/projects/<repo>`), with
   the same token as the API. SSH would need the Gitea host key in Argo's
   `configs.ssh.extraHosts` plus a deploy key.
 - Credentials: OpenBao `kv/apps/argocd/gitea-homelab`, keys `username` and
-  `token`. Use a dedicated Gitea user or token with read-only scopes
+  `token`. The token user needs read on the `projects` org, with scopes
   `read:organization`, `read:repository`, `read:issue` (labels). ExternalSecrets
   in `argo-apps/bootstrap/gitea-homelab-creds.yaml` make `gitea-homelab-repo-creds`
-  (repo-creds template for `https://git.clt.milco.casa/homelab`) and
+  (repo-creds template for `https://git.clt.milco.casa/projects`) and
   `gitea-homelab-scm-token` (`scm-creds`, key `token`).
 - Ingress: `ingressClassName: traefik`, and every `rules[].host` and
   `tls[].hosts[]` must be `<namespace>.clt.milco.casa` (e.g.
