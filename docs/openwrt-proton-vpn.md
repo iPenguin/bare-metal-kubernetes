@@ -17,7 +17,7 @@ Defaults: `roles/openwrt/defaults/main.yaml` (`proton_vpn_*`).
    network template task).
 3. Set `proton_vpn_enabled: true` in `hosts/group_vars/router.yaml`.
 4. `ansible-playbook run.yaml --tags openwrt --check --diff`, then without
-   `--check`. The network config hides `--diff` (private keys).
+   `--check`. Secret-bearing tasks are diff-suppressed.
 
 ## How it works
 

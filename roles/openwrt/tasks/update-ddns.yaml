@@ -13,4 +13,5 @@
     owner: root
     group: root
     mode: "0600"
+  diff: false  # keeps the DDNS password out of --diff output
   notify: Restart ddns
