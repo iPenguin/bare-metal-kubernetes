@@ -1,0 +1,28 @@
+# ComfyUI ingress on 8188 from Traefik and project-box. Port rule only:
+# /ws is a WebSocket. Egress is unchanged.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: comfy
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: comfy
+  enableDefaultDeny:
+    ingress: true
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: traefik
+            app.kubernetes.io/name: traefik
+      toPorts:
+        - ports:
+            - port: "8188"
+              protocol: TCP
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: project-box
+      toPorts:
+        - ports:
+            - port: "8188"
+              protocol: TCP

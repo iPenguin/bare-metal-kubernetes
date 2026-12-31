@@ -70,6 +70,8 @@
   unavailable. The other AI apps exclude the 3060.
 - w5 RTX 5060 Ti (16 GB): everything else (ComfyUI, Forge, SwarmUI, Easy,
   trainers).
+- ComfyUI accepts TCP 8188 only from Traefik and namespace `project-box`
+  (`argo-apps/apps/ai/comfy-network-policy.yaml`).
 - Time-slicing does not partition VRAM. Ollama stays near 10.4 GiB (see
   `OLLAMA_CONTEXT_LENGTH` in `open-webui-values.yaml`); check `nvidia-smi` on w4
   after changing the model or context.
