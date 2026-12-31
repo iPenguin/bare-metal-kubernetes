@@ -74,6 +74,9 @@
 - `comfy.clt.milco.casa` uses the Dashy oauth2-proxy forwardAuth pattern
   (`argo-apps/apps/ai/middleware.yaml`). In-cluster clients call Service
   `comfy:8188` directly and skip that login.
+- ComfyUI accepts TCP 8188 only from Traefik and from pods in namespace
+  `project-box` labeled `app.kubernetes.io/name: project-box`
+  (`argo-apps/apps/ai/comfy-network-policy.yaml`).
 - Time-slicing does not partition VRAM. Ollama stays near 10.4 GiB (see
   `OLLAMA_CONTEXT_LENGTH` in `open-webui-values.yaml`); check `nvidia-smi` on w4
   after changing the model or context.

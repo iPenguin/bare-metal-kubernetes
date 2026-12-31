@@ -4,6 +4,7 @@ kind: Kustomization
 namespace: ai
 resources:
   - ai-toolkit.yaml
+  - comfy-network-policy.yaml
   - comfy.yaml
   - easy.yaml
   - filebrowser.yaml
