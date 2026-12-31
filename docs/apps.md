@@ -13,10 +13,13 @@
 - Claim token is OpenBao `kv/apps/plex/plex-secrets`, key `PLEX_CLAIM`. To claim:
   `kubectl -n plex port-forward svc/plex-plex-media-server 32400:32400` and open
   http://localhost:32400/web. Auth is plex.tv, not Keycloak.
-- GPU is required (`nvidia.com/gpu` + RuntimeClass `nvidia`). Affinity requires
+- GPU is required (`nvidia.com/gpu` + RuntimeClass `nvidia`). Affinity prefers
   w4's RTX 3060 (`nvidia.com/gpu.product=NVIDIA-GeForce-RTX-3060-SHARED`), shared
-  with Ollama by time-slicing, so w5 stays free for AI. If w4 is down, Plex stays
-  Pending.
+  with Ollama by time-slicing, and falls back to another GPU node when the 3060
+  is unavailable.
+- If a pod stays on a dead node, taint the node
+  `node.kubernetes.io/out-of-service=nodeshutdown:NoExecute`, force-delete the
+  pod, and remove the taint when the node returns.
 - The ApplicationSet looks up `plex-svc.clt.milco.casa` (MetalLB IP for
   `plex-share`). That name needs the dnsmasq host-record in
   `roles/openwrt/templates/dnsmasq.conf.j2`. Apply OpenWrt DNS before the
@@ -59,9 +62,10 @@
 
 ### GPUs
 
-- w4 RTX 3060 (12 GB): Ollama and Plex only, shared by time-slicing (4 slices).
-  Both require `nvidia.com/gpu.product=NVIDIA-GeForce-RTX-3060-SHARED`; the other
-  AI apps exclude it.
+- w4 RTX 3060 (12 GB): Ollama and Plex, shared by time-slicing (4 slices).
+  Ollama requires `nvidia.com/gpu.product=NVIDIA-GeForce-RTX-3060-SHARED`.
+  Plex prefers that label and can run on another GPU node when the 3060 is
+  unavailable. The other AI apps exclude the 3060.
 - w5 RTX 5060 Ti (16 GB): everything else (ComfyUI, Forge, SwarmUI, Easy,
   trainers).
 - Time-slicing does not partition VRAM. Ollama stays near 10.4 GiB (see
