@@ -71,6 +71,9 @@
   unavailable. The other AI apps exclude the 3060.
 - w5 RTX 5060 Ti (16 GB): everything else (ComfyUI, Forge, SwarmUI, Easy,
   trainers).
+- `comfy.clt.milco.casa` uses the Dashy oauth2-proxy forwardAuth pattern
+  (`argo-apps/apps/ai/middleware.yaml`). In-cluster clients call Service
+  `comfy:8188` directly and skip that login.
 - Time-slicing does not partition VRAM. Ollama stays near 10.4 GiB (see
   `OLLAMA_CONTEXT_LENGTH` in `open-webui-values.yaml`); check `nvidia-smi` on w4
   after changing the model or context.
