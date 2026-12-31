@@ -6,25 +6,19 @@ resources:
   - ai-toolkit.yaml
   - comfy-network-policy.yaml
   - comfy.yaml
-  - easy.yaml
   - filebrowser.yaml
   - filebrowser-secrets.yaml
-  - forge.yaml
   - ingress.yaml
   - middleware.yaml
   - ollama-network-policy.yaml
   - open-webui-secrets.yaml
   - sd-scripts.yaml
-  - swarmui.yaml
 configMapGenerator:
   - name: ai-init-scripts
     files:
       - scripts/ai-toolkit.sh
       - scripts/comfy.sh
-      - scripts/easy.sh
-      - scripts/forge.sh
       - scripts/sd-scripts.sh
-      - scripts/swarmui.sh
   - name: filebrowser-config
     files:
       - filebrowser/config.yaml
