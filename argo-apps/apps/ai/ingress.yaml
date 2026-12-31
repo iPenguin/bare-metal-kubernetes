@@ -101,6 +101,8 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: comfy
+  annotations:
+    traefik.ingress.kubernetes.io/router.middlewares: ai-oauth2-proxy@kubernetescrd
 spec:
   ingressClassName: traefik
   rules:
@@ -114,6 +116,15 @@ spec:
                 name: comfy
                 port:
                   number: 8188
+---
+# Other AI hosts stay on this Ingress, without the ComfyUI login.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ai
+spec:
+  ingressClassName: traefik
+  rules:
     - host: easy.clt.milco.casa
       http:
         paths:
