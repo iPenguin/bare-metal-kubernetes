@@ -30,5 +30,13 @@ ENV PATH="/usr/local/go/bin:${PATH}" \
     GOSUMDB=sum.golang.org \
     GOPRIVATE=git.clt.milco.casa
 
+# Debian trixie ffmpeg. The project-box image is python:3.12-slim-trixie.
+# renovate: datasource=deb depName=ffmpeg registryUrl=https://deb.debian.org/debian suite=trixie
+ARG FFMPEG_VERSION=7:7.1.6-0+deb13u1
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends "ffmpeg=${FFMPEG_VERSION}" \
+    && rm -rf /var/lib/apt/lists/* \
+    && ffmpeg -version | head -n 1
+
 USER 10001
 WORKDIR /workspace
