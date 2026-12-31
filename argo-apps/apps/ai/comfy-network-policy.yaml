@@ -22,6 +22,7 @@ spec:
     - fromEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: project-box
+            app.kubernetes.io/name: project-box
       toPorts:
         - ports:
             - port: "8188"
