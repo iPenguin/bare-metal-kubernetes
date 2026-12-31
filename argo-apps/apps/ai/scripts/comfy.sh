@@ -1,7 +1,8 @@
 #!/bin/bash
 # Install (on first run or version change) and launch ComfyUI on the shared ai-applications volume.
 # The ai-base image has no python, so uv bootstraps a standalone interpreter and venv on the
-# volume. Bump COMFY_VERSION to upgrade; custom_nodes in the checkout are kept.
+# volume. Bump COMFY_VERSION to upgrade. Pinned custom nodes are listed below.
+# Manager stays off: the start command does not pass --enable-manager.
 # Models live in MODELS_DIR (shared with the other AI apps), registered via extra_model_paths.yaml.
 # Input and output images live in DATA_DIR, outside the checkout.
 set -euo pipefail
@@ -61,9 +62,65 @@ if [ "$(cat "$STAMP" 2>/dev/null || true)" != "$COMFY_VERSION" ]; then
   echo "Installing ComfyUI $COMFY_VERSION dependencies"
   export VIRTUAL_ENV="$VENV_DIR"
   uv pip install --torch-backend "$TORCH_BACKEND" torch torchvision torchaudio \
-    -r "$SRC_DIR/requirements.txt" -r "$SRC_DIR/manager_requirements.txt"
+    -r "$SRC_DIR/requirements.txt"
   echo "$COMFY_VERSION" > "$STAMP"
 fi
+
+# Manager is a pip package in this ComfyUI version. Remove it if a previous
+# start installed it. Without --enable-manager, ComfyUI does not load it.
+if "$VENV_DIR/bin/python" -c 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("comfyui_manager") else 1)'; then
+  VIRTUAL_ENV="$VENV_DIR" uv pip uninstall comfyui-manager
+fi
+
+# name|repo|sha. Add a node only by pinning it here in a PR.
+NODES=(
+  "ComfyUI-LTXVideo|https://github.com/Lightricks/ComfyUI-LTXVideo.git|ced6bad92b82f90028e1e1fd5a37527302550fc5"
+  "ComfyUI-QwenTTS|https://github.com/1038lab/ComfyUI-QwenTTS.git|d8122a8ba835b65fd65c113d2b273b1ad1579293"
+  "ComfyUI-kaola-IndexTTS2|https://github.com/kana112233/ComfyUI-kaola-IndexTTS2.git|b618a5e39b58499bc6d4efa80c4992934bf4f84d"
+  "ComfyUI_essentials|https://github.com/cubiq/ComfyUI_essentials.git|9d9f4bedfc9f0321c19faf71855e228c93bd0dc9"
+  "comfyui-loadimagewithsubfolder|https://github.com/liangt/comfyui-loadimagewithsubfolder.git|a371edb200df6dff30d6eeff783a4321abee137f"
+  "comfyui_controlnet_aux|https://github.com/Fannovel16/comfyui_controlnet_aux.git|c2655d2970d810d8a3d71deed204cdf416b66132"
+  "rgthree-comfy|https://github.com/rgthree/rgthree-comfy.git|274be266c91a00b99123230ba6b7cba210e48fd5"
+  "ComfyUI-KJNodes|https://github.com/kijai/ComfyUI-KJNodes.git|01cec8f4519e35fdbd4f3e40c8e72bcf3fe692db"
+  "ComfyUI-VideoHelperSuite|https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git|079c7abc852394afeec2f516696b13372e23fb35"
+)
+
+install_node() {
+  local name=$1 url=$2 sha=$3
+  local dir="$SRC_DIR/custom_nodes/$name"
+  local stamp="$dir/.pinned-sha"
+  local head
+
+  if [ -e "$dir" ] && [ ! -d "$dir/.git" ]; then
+    echo "custom node $name exists without git metadata; refusing to replace it" >&2
+    exit 1
+  fi
+  if [ ! -d "$dir/.git" ]; then
+    git clone "$url" "$dir"
+  fi
+  head=$(git -C "$dir" rev-parse HEAD)
+  if [ "$head" != "$sha" ]; then
+    git -C "$dir" fetch --quiet origin "$sha"
+    git -C "$dir" checkout --quiet --detach "$sha"
+    head=$(git -C "$dir" rev-parse HEAD)
+  fi
+  if [ "$head" != "$sha" ]; then
+    echo "custom node $name is at $head, expected $sha" >&2
+    exit 1
+  fi
+  if [ "$(cat "$stamp" 2>/dev/null || true)" != "$sha" ]; then
+    if [ -f "$dir/requirements.txt" ]; then
+      VIRTUAL_ENV="$VENV_DIR" uv pip install -r "$dir/requirements.txt"
+    fi
+    echo "$sha" > "$stamp"
+  fi
+}
+
+mkdir -p "$SRC_DIR/custom_nodes"
+for node in "${NODES[@]}"; do
+  IFS='|' read -r name url sha <<< "$node"
+  install_node "$name" "$url" "$sha"
+done
 
 "$VENV_DIR/bin/python" -c 'import torch; print("torch", torch.__version__, "cuda:", torch.cuda.is_available())'
 
@@ -103,7 +160,7 @@ read -r -a extra_args <<< "$COMFY_EXTRA_ARGS"
 
 cd "$SRC_DIR"
 # bind both families: the comfy service is dual-stack and asyncio makes a "::" socket IPv6-only
-exec "$VENV_DIR/bin/python" main.py --listen 0.0.0.0,:: --port "$LISTEN_PORT" --enable-manager \
+exec "$VENV_DIR/bin/python" main.py --listen 0.0.0.0,:: --port "$LISTEN_PORT" \
   --extra-model-paths-config "$MODEL_PATHS" \
   --input-directory "$DATA_DIR/input" --output-directory "$DATA_DIR/output" \
   ${extra_args[@]+"${extra_args[@]}"}
