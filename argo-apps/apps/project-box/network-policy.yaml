@@ -8,6 +8,7 @@
 #   is off, so cursor.blob.core.windows.net is not allowed.
 # - Go modules: proxy.golang.org, sum.golang.org, vuln.go.dev. Large module
 #   zips redirect from proxy.golang.org to storage.googleapis.com.
+# - ComfyUI in namespace ai, TCP 8188
 # No API server, Harbor, OpenBao, Ollama, other homelab services, or LAN.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
@@ -45,6 +46,15 @@ spec:
               - matchName: sum.golang.org
               - matchName: vuln.go.dev
               - matchName: storage.googleapis.com
+              - matchName: comfy.ai.svc.cluster.local
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: ai
+            app.kubernetes.io/name: comfy
+      toPorts:
+        - ports:
+            - port: "8188"
+              protocol: TCP
     - toEndpoints:
         - matchLabels:
             io.kubernetes.pod.namespace: traefik
