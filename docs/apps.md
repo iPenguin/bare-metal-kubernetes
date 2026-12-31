@@ -60,7 +60,7 @@
   `kubectl scale -n ai deploy/<name> --replicas=N` survives Argo auto-sync.
 - New workloads still start at the replica count in git (usually 1).
 - The Deployments pin `ai-base` as `<yyyymmdd>@sha256:<digest>`, not `:latest`, so a push to `latest` changes nothing live. After an `ai-base` build, bump the tag and digest in each `argo-apps/apps/ai/*.yaml` by hand (digest: `docker manifest inspect` or the registry's `Docker-Content-Digest` header; the project is public to read).
-- ComfyUI nodes are added only by pinning them in `argo-apps/apps/ai/scripts/comfy.sh` through a PR: add the directory name, git URL, and a full commit SHA to `NODES`. Search for nodes at https://registry.comfy.org. Manager is off. On start, every other entry in `custom_nodes` that is not a file tracked by the ComfyUI checkout is moved to `/srv/ai/comfy/custom_nodes.disabled/<name>-<timestamp>`.
+- ComfyUI nodes are added only by pinning them in `argo-apps/apps/ai/scripts/comfy.sh` through a PR: add the directory name, git URL, and a full commit SHA to `NODES`. Search for nodes at https://registry.comfy.org. Manager is off. `comfyui-loadimagewithsubfolder` and `ComfyUI-Crystools` stay unpinned. On start, every other entry in `custom_nodes` that is not a file tracked by the ComfyUI checkout is moved to `/srv/ai/comfy/custom_nodes.disabled/<name>-<timestamp>`.
 - Open WebUI has a PDB (`minAvailable: 1`): scaling to 0 works, but while it runs it blocks node drains.
 
 ### GPUs

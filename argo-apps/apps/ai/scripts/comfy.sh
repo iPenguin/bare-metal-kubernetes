@@ -78,6 +78,7 @@ fi
 # name|repo|sha. Add a node only by pinning it here in a PR.
 # comfyui-loadimagewithsubfolder stays out: image_loader.py joins subfolder and
 # image with no containment check, and upstream has no later fix.
+# ComfyUI-Crystools stays out: nodes/parameters.py opens an arbitrary JSON path.
 NODES=(
   "ComfyUI-LTXVideo|https://github.com/Lightricks/ComfyUI-LTXVideo.git|ced6bad92b82f90028e1e1fd5a37527302550fc5"
   "ComfyUI-QwenTTS|https://github.com/1038lab/ComfyUI-QwenTTS.git|d8122a8ba835b65fd65c113d2b273b1ad1579293"
@@ -87,16 +88,32 @@ NODES=(
   "rgthree-comfy|https://github.com/rgthree/rgthree-comfy.git|274be266c91a00b99123230ba6b7cba210e48fd5"
   "ComfyUI-KJNodes|https://github.com/kijai/ComfyUI-KJNodes.git|01cec8f4519e35fdbd4f3e40c8e72bcf3fe692db"
   "ComfyUI-VideoHelperSuite|https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git|079c7abc852394afeec2f516696b13372e23fb35"
-  "ComfyUI-Crystools|https://github.com/crystian/ComfyUI-Crystools.git|2f18256c5b5063937106f29a8e0a7db3ae3869b7"
   "comfyui-bbox-autorescale|https://github.com/jambread-git/ComfyUI-BBox-AutoRescale.git|ce869d72f9e8994ee80524ed3b87a8c7b50f4373"
   "deno-custom-nodes|https://github.com/Deno2026/comfyui-deno-custom-nodes.git|0baa7ab7949020bc92cb664cf42f89d19850ce9a"
 )
+
+assert_quarantine_dir() {
+  local custom_real quarantine_real
+  if [ -L "$QUARANTINE_DIR" ]; then
+    echo "quarantine dir $QUARANTINE_DIR is a symlink" >&2
+    exit 1
+  fi
+  custom_real=$(realpath "$SRC_DIR/custom_nodes")
+  quarantine_real=$(realpath -m "$QUARANTINE_DIR")
+  case "$quarantine_real" in
+    "$custom_real"|"$custom_real"/*)
+      echo "quarantine dir $QUARANTINE_DIR resolves under $SRC_DIR/custom_nodes" >&2
+      exit 1
+      ;;
+  esac
+}
 
 quarantine_entry() {
   local src=$1
   local base stamp dest
   base=$(basename "$src")
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  assert_quarantine_dir
   mkdir -p "$QUARANTINE_DIR"
   dest="$QUARANTINE_DIR/${base}-${stamp}"
   if [ -e "$dest" ]; then
@@ -197,10 +214,21 @@ quarantine_unpinned_nodes() {
 }
 
 mkdir -p "$SRC_DIR/custom_nodes"
+assert_quarantine_dir
 for node in "${NODES[@]}"; do
   IFS='|' read -r name url sha <<< "$node"
   install_node "$name" "$url" "$sha"
 done
+# Restore core files such as websocket_image_save.py, then require the tracked
+# tree to be clean. Pinned nodes, __pycache__, and entries about to be
+# quarantined are untracked by ComfyUI, so the check ignores untracked paths.
+git -C "$SRC_DIR" checkout -- custom_nodes
+dirty=$(git -C "$SRC_DIR" status --porcelain --untracked-files=no -- custom_nodes)
+if [ -n "$dirty" ]; then
+  echo "ComfyUI custom_nodes tracked files are not clean" >&2
+  printf '%s\n' "$dirty" >&2
+  exit 1
+fi
 quarantine_unpinned_nodes
 
 "$VENV_DIR/bin/python" -c 'import torch; print("torch", torch.__version__, "cuda:", torch.cuda.is_available())'
