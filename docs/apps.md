@@ -16,10 +16,12 @@
 - GPU is required (`nvidia.com/gpu` + RuntimeClass `nvidia`). Affinity prefers
   w4's RTX 3060 (`nvidia.com/gpu.product=NVIDIA-GeForce-RTX-3060-SHARED`), shared
   with Ollama by time-slicing, and falls back to another GPU node when the 3060
-  is unavailable.
-- If a pod stays on a dead node, taint the node
+  is unavailable. The preference applies only at scheduling time; after w4
+  returns, restart Plex to move it back to the 3060.
+- If a pod stays on a node that is powered off, taint the node
   `node.kubernetes.io/out-of-service=nodeshutdown:NoExecute`, force-delete the
-  pod, and remove the taint when the node returns.
+  pod, and remove the taint when the node returns. Only taint a node that is
+  really off; an up-but-unreachable node could keep the RWO volume mapped.
 - The ApplicationSet looks up `plex-svc.clt.milco.casa` (MetalLB IP for
   `plex-share`). That name needs the dnsmasq host-record in
   `roles/openwrt/templates/dnsmasq.conf.j2`. Apply OpenWrt DNS before the
