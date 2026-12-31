@@ -1,7 +1,8 @@
 #!/bin/bash
 # Install (on first run or version change) and launch ComfyUI on the shared ai-applications volume.
 # The ai-base image has no python, so uv bootstraps a standalone interpreter and venv on the
-# volume. Bump COMFY_VERSION to upgrade. Pinned custom nodes are listed below.
+# volume. Bump COMFY_VERSION and regenerate the lock with comfy-lock.sh to upgrade.
+# Pinned custom nodes are listed below.
 # Manager stays off: the start command does not pass --enable-manager, and
 # COMFY_EXTRA_ARGS cannot turn it back on. Unpinned entries in custom_nodes are
 # moved to custom_nodes.disabled.
@@ -24,7 +25,6 @@ COMFY_EXTRA_ARGS="${COMFY_EXTRA_ARGS:-}"
 
 SRC_DIR="$APP_DIR/ComfyUI"
 VENV_DIR="$APP_DIR/venv-py$PYTHON_VERSION"
-STAMP="$VENV_DIR/.comfy-version"
 MODEL_PATHS="$APP_DIR/extra_model_paths.yaml"
 QUARANTINE_DIR="$APP_DIR/custom_nodes.disabled"
 # shared model folders, named the way ComfyUI names them
@@ -60,22 +60,13 @@ if [ ! -x "$VENV_DIR/bin/python" ]; then
   uv venv --python "$PYTHON_VERSION" "$VENV_DIR"
 fi
 
-# (Re)install dependencies only when the pinned version changes
-if [ "$(cat "$STAMP" 2>/dev/null || true)" != "$COMFY_VERSION" ]; then
-  echo "Installing ComfyUI $COMFY_VERSION dependencies"
-  export VIRTUAL_ENV="$VENV_DIR"
-  uv pip install --torch-backend "$TORCH_BACKEND" torch torchvision torchaudio \
-    -r "$SRC_DIR/requirements.txt"
-  echo "$COMFY_VERSION" > "$STAMP"
-fi
-
 # Manager is a pip package in this ComfyUI version. Remove it if a previous
 # start installed it. Without --enable-manager, ComfyUI does not load it.
 if "$VENV_DIR/bin/python" -c 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec("comfyui_manager") else 1)'; then
   VIRTUAL_ENV="$VENV_DIR" uv pip uninstall comfyui-manager
 fi
 
-# name|repo|sha. Add a node only by pinning it here in a PR.
+# name|repo|sha. Add a node only by pinning it here in a PR and regenerating the lock.
 # comfyui-loadimagewithsubfolder stays out: image_loader.py joins subfolder and
 # image with no containment check, and upstream has no later fix.
 # ComfyUI-Crystools stays out: nodes/parameters.py opens an arbitrary JSON path.
@@ -153,7 +144,6 @@ is_core_custom_node() {
 install_node() {
   local name=$1 url=$2 sha=$3
   local dir="$SRC_DIR/custom_nodes/$name"
-  local stamp="$dir/.pinned-sha"
   local head dirty
 
   # A Manager install of a now-pinned node has no git metadata. Keep the old
@@ -176,18 +166,12 @@ install_node() {
   fi
   git -C "$dir" reset --hard "$sha"
   git -C "$dir" clean -fdx -e .pinned-sha
-  # The pin marker is untracked on purpose; anything else means the tree drifted.
+  # Old pin markers are untracked; anything else means the tree drifted.
   dirty=$(git -C "$dir" status --porcelain | grep -v '^?? \.pinned-sha$' || true)
   if [ -n "$dirty" ]; then
     echo "custom node $name is not clean after reset to $sha" >&2
     printf '%s\n' "$dirty" >&2
     exit 1
-  fi
-  if [ "$(cat "$stamp" 2>/dev/null || true)" != "$sha" ]; then
-    if [ -f "$dir/requirements.txt" ]; then
-      VIRTUAL_ENV="$VENV_DIR" uv pip install -r "$dir/requirements.txt"
-    fi
-    echo "$sha" > "$stamp"
   fi
 }
 
@@ -230,6 +214,40 @@ if [ -n "$dirty" ]; then
   exit 1
 fi
 quarantine_unpinned_nodes
+
+LOCK_FILE="$(dirname "${BASH_SOURCE[0]}")/comfy-requirements.lock"
+if [ ! -r "$LOCK_FILE" ]; then
+  echo "missing dependency lock: $LOCK_FILE" >&2
+  exit 1
+fi
+lock_sources=$(grep '^# source: ' "$LOCK_FILE" || true)
+expected_sources=$(
+  echo "# source: ComfyUI|$COMFY_REPO|$COMFY_VERSION"
+  for node in "${NODES[@]}"; do
+    echo "# source: $node"
+  done
+)
+if [ "$lock_sources" != "$expected_sources" ]; then
+  echo "ComfyUI dependency lock does not match the pinned versions; run comfy-lock.sh" >&2
+  exit 1
+fi
+
+# Reinstall from the lock on every start. The venv is on /srv, which other
+# uid-1000 apps can write, so a stamp there cannot prove the packages are intact.
+# Keep undeclared packages because some optional imports, such as sox in
+# QwenTTS, still need them.
+BUILD_CONSTRAINTS="$(dirname "$LOCK_FILE")/comfy-build-constraints.lock"
+if [ ! -r "$BUILD_CONSTRAINTS" ]; then
+  echo "missing build constraints: $BUILD_CONSTRAINTS" >&2
+  exit 1
+fi
+echo "Installing locked ComfyUI dependencies"
+if ! uv pip install --reinstall --python "$VENV_DIR/bin/python" --require-hashes \
+    --torch-backend "$TORCH_BACKEND" --build-constraints "$BUILD_CONSTRAINTS" \
+    -r "$LOCK_FILE"; then
+  echo "Installing locked ComfyUI dependencies failed" >&2
+  exit 1
+fi
 
 "$VENV_DIR/bin/python" -c 'import torch; print("torch", torch.__version__, "cuda:", torch.cuda.is_available())'
 

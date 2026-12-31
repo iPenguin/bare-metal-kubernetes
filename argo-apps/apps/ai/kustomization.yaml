@@ -19,6 +19,14 @@ configMapGenerator:
       - scripts/ai-toolkit.sh
       - scripts/comfy.sh
       - scripts/sd-scripts.sh
+  - name: comfy-lock
+    files:
+      - scripts/comfy-requirements.lock
+      - scripts/comfy-build-constraints.lock
+    options:
+      annotations:
+        # Avoid the 256 KiB last-applied-configuration annotation limit.
+        argocd.argoproj.io/sync-options: ServerSideApply=true
   - name: filebrowser-config
     files:
       - filebrowser/config.yaml
