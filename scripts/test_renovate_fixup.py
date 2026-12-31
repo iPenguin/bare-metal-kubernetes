@@ -388,7 +388,7 @@ class Hostile(unittest.TestCase):
         self.assertIn("env", anns[2][1])
 
     def test_l5a_ai_manifest_same_column_command_env_extraargs(self):
-        # Same indent as argo-apps/apps/ai/{ai-toolkit,comfy,easy,filebrowser,forge,sd-scripts,swarmui}.yaml
+        # Same indent as argo-apps/apps/ai/{ai-toolkit,comfy,filebrowser,sd-scripts}.yaml
         path = "argo-apps/apps/ai/ai-toolkit.yaml"
         before = (
             "      containers:\n"

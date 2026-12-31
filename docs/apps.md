@@ -69,8 +69,7 @@
   Ollama requires `nvidia.com/gpu.product=NVIDIA-GeForce-RTX-3060-SHARED`.
   Plex prefers that label and can run on another GPU node when the 3060 is
   unavailable. The other AI apps exclude the 3060.
-- w5 RTX 5060 Ti (16 GB): everything else (ComfyUI, Forge, SwarmUI, Easy,
-  trainers).
+- w5 RTX 5060 Ti (16 GB): everything else (ComfyUI, trainers).
 - `comfy.clt.milco.casa` uses the Dashy oauth2-proxy forwardAuth pattern
   (`argo-apps/apps/ai/middleware.yaml`). In-cluster clients call Service
   `comfy:8188` directly and skip that login.

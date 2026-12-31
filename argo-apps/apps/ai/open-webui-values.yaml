@@ -18,7 +18,7 @@ ollama:
         - qwen2.5-coder:14b
       run:
         - qwen2.5-coder:14b
-  # same standard as comfy/easy: the nvidia runtime injects the driver libraries
+  # same standard as comfy: the nvidia runtime injects the driver libraries
   runtimeClassName: nvidia
   serviceAccount:
     automount: false

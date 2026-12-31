@@ -41,7 +41,7 @@
 
 # Rank the GPU nodes from the labels gpu-feature-discovery puts on them (compute capability, then
 # VRAM) and mark the fastest and slowest so workloads can pin to them:
-#   clt.milco.casa/gpu-best=true     every node with the top score (comfy requires it, swarm/easy prefer it)
+#   clt.milco.casa/gpu-best=true     every node with the top score (comfy requires it, trainers prefer it)
 #   clt.milco.casa/gpu-slowest=true  every node with the bottom score (ollama requires it)
 # With a single GPU node it gets both. Ranked from the cluster, not the play hosts, so --limit
 # can't skew it. A node with several cards is ranked by the card GFD reports.
