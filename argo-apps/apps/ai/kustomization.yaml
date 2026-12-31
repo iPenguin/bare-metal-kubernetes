@@ -28,6 +28,7 @@ configMapGenerator:
   - name: comfy-lock
     files:
       - scripts/comfy-requirements.lock
+      - scripts/comfy-build-constraints.lock
     options:
       annotations:
         # Avoid the 256 KiB last-applied-configuration annotation limit.

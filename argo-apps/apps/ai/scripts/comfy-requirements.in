@@ -150,3 +150,11 @@ imageio-ffmpeg
 # source: deno-custom-nodes|https://github.com/Deno2026/comfyui-deno-custom-nodes.git|0baa7ab7949020bc92cb664cf42f89d19850ce9a
 openai-whisper>=20250625
 urllib3>=2.7,<3
+
+# Minimum versions for security fixes.
+# protobuf stays at 3.19.6: descript-audiotools 0.7.2 requires protobuf<3.20.
+av>=19.0.2
+pillow>=13.0.0
+aiohttp>=3.14.4
+certifi>=2026.10.18
+nltk>=3.10.4

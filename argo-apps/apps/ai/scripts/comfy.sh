@@ -25,7 +25,6 @@ COMFY_EXTRA_ARGS="${COMFY_EXTRA_ARGS:-}"
 
 SRC_DIR="$APP_DIR/ComfyUI"
 VENV_DIR="$APP_DIR/venv-py$PYTHON_VERSION"
-LOCK_STAMP="$VENV_DIR/.comfy-lock-sha256"
 MODEL_PATHS="$APP_DIR/extra_model_paths.yaml"
 QUARANTINE_DIR="$APP_DIR/custom_nodes.disabled"
 # shared model folders, named the way ComfyUI names them
@@ -233,19 +232,21 @@ if [ "$lock_sources" != "$expected_sources" ]; then
   exit 1
 fi
 
-# Install only from the lock. Keep undeclared packages because some optional
-# imports, such as sox in QwenTTS, still need them.
-lock_hash=$(sha256sum "$LOCK_FILE" | awk '{print $1}')
-if [ "$(cat "$LOCK_STAMP" 2>/dev/null || true)" != "$lock_hash" ]; then
-  echo "Installing locked ComfyUI dependencies"
-  # Clear the marker first so an interrupted install is retried.
-  rm -f "$LOCK_STAMP"
-  if ! uv pip install --python "$VENV_DIR/bin/python" --require-hashes \
-      --torch-backend "$TORCH_BACKEND" -r "$LOCK_FILE"; then
-    echo "Installing locked ComfyUI dependencies failed" >&2
-    exit 1
-  fi
-  echo "$lock_hash" > "$LOCK_STAMP"
+# Reinstall from the lock on every start. The venv is on /srv, which other
+# uid-1000 apps can write, so a stamp there cannot prove the packages are intact.
+# Keep undeclared packages because some optional imports, such as sox in
+# QwenTTS, still need them.
+BUILD_CONSTRAINTS="$(dirname "$LOCK_FILE")/comfy-build-constraints.lock"
+if [ ! -r "$BUILD_CONSTRAINTS" ]; then
+  echo "missing build constraints: $BUILD_CONSTRAINTS" >&2
+  exit 1
+fi
+echo "Installing locked ComfyUI dependencies"
+if ! uv pip install --reinstall --python "$VENV_DIR/bin/python" --require-hashes \
+    --torch-backend "$TORCH_BACKEND" --build-constraints "$BUILD_CONSTRAINTS" \
+    -r "$LOCK_FILE"; then
+  echo "Installing locked ComfyUI dependencies failed" >&2
+  exit 1
 fi
 
 "$VENV_DIR/bin/python" -c 'import torch; print("torch", torch.__version__, "cuda:", torch.cuda.is_available())'
