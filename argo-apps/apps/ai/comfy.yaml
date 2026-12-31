@@ -102,7 +102,11 @@ spec:
       - name: srv
         persistentVolumeClaim:
           claimName: ai-applications
-      - configMap:
-          name: ai-init-scripts
+      - projected:
           defaultMode: 0755
+          sources:
+          - configMap:
+              name: ai-init-scripts
+          - configMap:
+              name: comfy-lock
         name: ai-init

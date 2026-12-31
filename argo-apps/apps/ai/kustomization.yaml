@@ -25,6 +25,13 @@ configMapGenerator:
       - scripts/forge.sh
       - scripts/sd-scripts.sh
       - scripts/swarmui.sh
+  - name: comfy-lock
+    files:
+      - scripts/comfy-requirements.lock
+    options:
+      annotations:
+        # Avoid the 256 KiB last-applied-configuration annotation limit.
+        argocd.argoproj.io/sync-options: ServerSideApply=true
   - name: filebrowser-config
     files:
       - filebrowser/config.yaml
