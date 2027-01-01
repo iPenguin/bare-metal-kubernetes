@@ -4,6 +4,7 @@ kind: Kustomization
 resources:
   - secrets.yaml
   - postgresql-secret.yaml
+  - lfs-jwt-secret.yaml
   - valkey-secret.yaml
   - signing-key-secret.yaml
   - runner-homelab-token-secret.yaml
