@@ -61,7 +61,7 @@ persistence:
   mount: true
   claimName: gitea-shared-storage
   storageClass: cephfs
-  size: 10Gi
+  size: 50Gi
   accessModes:
     - ReadWriteMany
   annotations:
@@ -149,6 +149,7 @@ gitea:
       DISABLE_SSH: false
       OFFLINE_MODE: false
       PROTOCOL: http
+      LFS_START_SERVER: true
     repository.signing:
       SIGNING_FORMAT: ssh
       SIGNING_KEY: /etc/gitea-signing/key.pub
