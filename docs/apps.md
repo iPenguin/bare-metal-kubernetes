@@ -430,6 +430,7 @@ configs, recipes, and prompts do not belong in this repo.
 ## Gitea
 
 - Git LFS is enabled. Objects stay on the shared PVC at `/data/git/lfs`, and Velero backs that PVC up. Per repo, run `git lfs install`, then `git lfs track` the file types you need.
+- Before merge, generate the LFS JWT secret and store it in OpenBao at `kv/apps/gitea/gitea-lfs-jwt`, key `lfs-jwt-secret` (`bao kv put`). ExternalSecret `gitea-lfs-jwt` supplies it to Gitea. The chart does not rewrite `server.LFS_JWT_SECRET` when `app.ini` already exists.
 - Valkey password is OpenBao `kv/apps/gitea/gitea-valkey`, key
   `valkey-password`. ExternalSecret `gitea-valkey` also templates `CONN_STR`
   for cache/session/queue (`GITEA__CACHE__HOST`, `GITEA__SESSION__PROVIDER_CONFIG`,

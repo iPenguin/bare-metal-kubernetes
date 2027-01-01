@@ -120,6 +120,11 @@ gitea:
         secretKeyRef:
           name: gitea-signing-key
           key: email
+    - name: GITEA__server__LFS_JWT_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: gitea-lfs-jwt
+          key: lfs-jwt-secret
   metrics:
     enabled: false
   openid:
