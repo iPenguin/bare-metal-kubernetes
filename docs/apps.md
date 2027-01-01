@@ -357,6 +357,7 @@ hosts allows the resolved IPs, which other tenants' buckets share, and
 Gitea itself accepts pushes.
 The Go image is `images/project-box`, FROM the pinned agent-box image,
 with Go `project_box_go_version` and Debian `ffmpeg` `FFMPEG_VERSION`.
+The image installs pinned Debian `git-lfs` and enables the LFS filters in `/etc/gitconfig`.
 The StatefulSet pins that image as `tag@sha256`. gopls, govulncheck, and golangci-lint are not installed.
 Apply `argo-apps/bootstrap/project-box.yaml` when that whitelist changes.
 
