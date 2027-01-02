@@ -39,7 +39,7 @@ spec:
         # --worker-dir must be a git checkout with a remote. The state repo is
         # not a project repo. Project checkouts are created on demand later.
         - name: clone
-          image: harbor.clt.milco.casa/homelab/project-box:1.27.5-202612310635@sha256:247449c5b0262e0f81fa0335caf3a04ca7f8cb381844c9e7a23babba58a75258
+          image: harbor.clt.milco.casa/homelab/project-box:1.27.5-202701020431@sha256:8868d9b7436b41a801d98c93b9d43bc957de94f3a045b22035fdd560d01b864a
           imagePullPolicy: IfNotPresent
           command:
             - /bin/bash
@@ -82,7 +82,7 @@ spec:
               readOnly: true
       containers:
         - name: worker
-          image: harbor.clt.milco.casa/homelab/project-box:1.27.5-202612310635@sha256:247449c5b0262e0f81fa0335caf3a04ca7f8cb381844c9e7a23babba58a75258
+          image: harbor.clt.milco.casa/homelab/project-box:1.27.5-202701020431@sha256:8868d9b7436b41a801d98c93b9d43bc957de94f3a045b22035fdd560d01b864a
           imagePullPolicy: IfNotPresent
           args:
             - worker
