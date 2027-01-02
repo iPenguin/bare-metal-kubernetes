@@ -38,5 +38,14 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && ffmpeg -version | head -n 1
 
+# Debian trixie git-lfs. System filters so uid 10001 clones fetch LFS content.
+# renovate: datasource=deb depName=git-lfs registryUrl=https://deb.debian.org/debian suite=trixie
+ARG GIT_LFS_VERSION=3.6.1-1+deb13u1
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends "git-lfs=${GIT_LFS_VERSION}" \
+    && rm -rf /var/lib/apt/lists/* \
+    && git lfs install --system \
+    && git lfs version
+
 USER 10001
 WORKDIR /workspace
